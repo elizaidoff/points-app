@@ -17,10 +17,10 @@ data class Nutr(
 }
 
 object Points {
-    /** SmartPoints, rounded half up, never below 0. */
+    /** SmartPoints, always rounded down (never up), never below 0. */
     fun smart(n: Nutr): Int {
         val raw = 0.0305 * n.kcal + 0.275 * n.satFat + 0.12 * n.sugar - 0.098 * n.protein
-        return max(0, raw.roundToInt())
+        return max(0, floor(raw + 1e-9).toInt())
     }
 
     fun colorName(c: String) = when (c) { "B" -> "כחול"; "P" -> "סגול"; else -> "ירוק" }

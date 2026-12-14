@@ -52,6 +52,16 @@ class Repo(private val ctx: Context) {
         changed()
     }
 
+    /** Recalculate stored points of all logs with the current rounding (one-time after an update). */
+    suspend fun recomputeAllPoints() {
+        for (e in dao.allLogs()) {
+            if (e.zero) continue
+            val pts = Points.smart(Nutr(e.kcal, e.protein, 0.0, e.sugar, 0.0, e.satFat))
+            if (pts != e.points) dao.updateLog(e.copy(points = pts))
+        }
+        changed()
+    }
+
     /** Re-evaluate ZeroPoint status of logged foods from [from] onward (after a color change). */
     suspend fun recomputeLogs(from: Long) {
         val p = profile()

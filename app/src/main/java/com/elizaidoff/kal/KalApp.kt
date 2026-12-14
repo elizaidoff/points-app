@@ -11,6 +11,13 @@ class KalApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Schedules.init(this)
-        appScope.launch { seedIfEmpty(KalDb.get(this@KalApp).dao()) }
+        appScope.launch {
+            seedIfEmpty(KalDb.get(this@KalApp).dao())
+            val sp = getSharedPreferences("upgrades", MODE_PRIVATE)
+            if (sp.getInt("points", 0) < 2) {
+                com.elizaidoff.kal.logic.Repo(this@KalApp).recomputeAllPoints()
+                sp.edit().putInt("points", 2).apply()
+            }
+        }
     }
 }
