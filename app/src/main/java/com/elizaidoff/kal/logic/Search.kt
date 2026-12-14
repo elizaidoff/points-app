@@ -87,3 +87,13 @@ object Search {
         foods.map { it to score(query, it.name) }.filter { it.second > 0 }
             .sortedByDescending { it.second }.map { it.first }
 }
+
+/** Words that mean a food is processed, so it can never be a ZeroPoint food. */
+object ZeroGuard {
+    private val words = listOf(
+        "מיץ", "קטשופ", "רוטב", "ממרח", "רסק", "סירופ", "ריבה", "משקה", "נקטר", "תרכיז", "סחוט", "שייק",
+        "מיובש", "יבש", "צימוק", "מטוגן", "בשמן", "טחינה", "מיונז", "ממותק", "סוכר", "דבש", "סחוג", "חומוס ממרח",
+        "צ'יפס", "פירה", "קומפוט", "לפתן", "שניצל", "בציפוי", "גלידה", "סורבה", "ארטיק", "חטיף"
+    )
+    fun allowed(name: String) = words.none { name.contains(it) }
+}

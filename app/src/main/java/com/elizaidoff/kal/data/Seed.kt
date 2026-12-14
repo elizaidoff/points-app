@@ -187,7 +187,23 @@ private val SUGAR = listOf(
  */
 suspend fun loadTzameret(ctx: android.content.Context, dao: KalDao) {
     val sp = ctx.getSharedPreferences("upgrades", android.content.Context.MODE_PRIVATE)
-    if (sp.getInt("tz", 0) >= 1) return
+    if (sp.getInt("tz", 0) == 1) {
+        // v2: corrected ZeroPoint tags (juice, ketchup, sauces, dried fruit are not zero)
+        val arr = org.json.JSONArray(ctx.assets.open("tzameret.json").bufferedReader().use { it.readText() })
+        val z = HashMap<String, String>()
+        for (i in 0 until arr.length()) { val o = arr.getJSONObject(i); z[o.getString("n")] = o.optString("z") }
+        for (f in dao.allFoods()) {
+            val nz = when {
+                f.source == "TZ" -> z[f.name] ?: f.zero
+                !com.elizaidoff.kal.logic.ZeroGuard.allowed(f.name) -> ""
+                else -> f.zero
+            }
+            if (nz != f.zero) dao.updateFood(f.copy(zero = nz))
+        }
+        sp.edit().putInt("tz", 2).putBoolean("recompute_zero", true).apply()
+        return
+    }
+    if (sp.getInt("tz", 0) >= 2) return
     // retire the old hand-made list (keep drinks with options and anything already logged)
     val used = dao.allLogs().mapNotNull { it.foodId }.toSet() + dao.allMealItems().mapNotNull { it.foodId }
     for (f in dao.allFoods().filter { it.source == "BASE" }) {
@@ -214,7 +230,7 @@ suspend fun loadTzameret(ctx: android.content.Context, dao: KalDao) {
         dao.insertServings(sv)
         i += chunk
     }
-    sp.edit().putInt("tz", 1).apply()
+    sp.edit().putInt("tz", 2).apply()
 }
 
 suspend fun seedIfEmpty(dao: KalDao) {

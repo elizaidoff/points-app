@@ -46,7 +46,7 @@ data class LabelResult(val per100: AiNutr, val sizes: List<Pair<String, Double>>
 /** One component of a described meal. zeroCat says which ZeroPoint group it belongs to (or NONE). */
 data class AiItem(val name: String, val amount: String, val grams: Double, val nutr: AiNutr, val zeroCat: String, val icon: String) {
     /** Which plan colors count this item as ZeroPoint. */
-    val zeroColors: String get() = when (zeroCat) {
+    val zeroColors: String get() = if (!com.elizaidoff.kal.logic.ZeroGuard.allowed(name)) "" else when (zeroCat) {
         "FRUIT_VEG" -> "GBP"
         "EGG", "POULTRY_BREAST", "FISH", "LEGUMES", "CORN_PEAS", "YOGURT0", "TOFU" -> "BP"
         "POTATO", "WHOLE_GRAIN" -> "P"
@@ -104,7 +104,7 @@ YOGURT0 = יוגורט טבעי 0% בלי סוכר
 TOFU = טופו
 POTATO = תפוח אדמה או בטטה בלי שמן
 WHOLE_GRAIN = אורז מלא, שיבולת שועל, קינואה, פסטה מחיטה מלאה, כוסמת
-NONE = כל השאר (כולל כל מה שמטוגן, ברוטב, עם שמן, מעובד, או מאכל מורכב)
+NONE = כל השאר: כל מה שמטוגן, ברוטב, עם שמן, מעובד או מאכל מורכב. מיץ (גם טבעי וסחוט), קטשופ, רטבים, ממרחים, פירות יבשים, ריבה, משקאות ושייקים הם תמיד NONE, גם אם הם עשויים מפירות או ירקות.
 החזר JSON:
 {"name": "שם קצר לכל הארוחה, למשל טוסט עם ירקות",
  "icon": "אימוג'י אחד",
