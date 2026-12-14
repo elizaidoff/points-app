@@ -5,6 +5,13 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -93,13 +100,91 @@ private fun DayPicker(title: String, sel: Int, onSel: (Int) -> Unit) {
 @Composable
 private fun PhotoPicker(photo: String?, onPhoto: (String) -> Unit) {
     val ctx = LocalContext.current
+    var src by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onPhoto(Images.keep(ctx, copyToCache(ctx, uri), "me_"))
+        if (uri != null) {
+            val f = copyToCache(ctx, uri)
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(f.absolutePath, o)
+            var sample = 1
+            while (maxOf(o.outWidth, o.outHeight) / sample > 2000) sample *= 2
+            src = android.graphics.BitmapFactory.decodeFile(f.absolutePath, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        }
     }
     OutlinedButton(onClick = { pick.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
         Text(if (photo != null) "✓ תמונת פרופיל · להחליף" else "תמונת פרופיל (לא חובה)")
     }
+    val b = src
+    if (b != null) CropDialog(b, { src = null }) { out ->
+        val name = "me_" + System.currentTimeMillis() + ".jpg"
+        Images.file(ctx, name).outputStream().use { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        src = null
+        onPhoto(name)
+    }
 }
+
+/** Move and zoom the picture inside the circle, then save a square crop. */
+@Composable
+fun CropDialog(bmp: android.graphics.Bitmap, onDismiss: () -> Unit, onDone: (android.graphics.Bitmap) -> Unit) {
+    var scale by remember { mutableStateOf(1f) }
+    var off by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var boxPx by remember { mutableStateOf(1f) }
+    val img = remember(bmp) { bmp.asImageBitmap() }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        androidx.compose.material3.Card(shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) {
+            Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("הזז והגדל עם שתי אצבעות", fontWeight = FontWeight.Bold)
+                Gap()
+                androidx.compose.foundation.layout.Box(
+                    Modifier.size(280.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                        .background(androidx.compose.ui.graphics.Color.Black)
+                        .onSizeChanged { boxPx = it.width.toFloat() }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                scale = (scale * zoom).coerceIn(1f, 8f)
+                                off += pan
+                            }
+                        }
+                ) {
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                        val base = maxOf(size.width / bmp.width, size.height / bmp.height)
+                        val k = base * scale
+                        val w = bmp.width * k; val h = bmp.height * k
+                        val tl = androidx.compose.ui.geometry.Offset(size.width / 2 - w / 2 + off.x, size.height / 2 - h / 2 + off.y)
+                        drawImage(img, dstOffset = androidx.compose.ui.unit.IntOffset(tl.x.toInt(), tl.y.toInt()),
+                            dstSize = androidx.compose.ui.unit.IntSize(w.toInt(), h.toInt()))
+                        // dim outside the circle
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
+                            addOval(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
+                            fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+                        }
+                        drawPath(path, androidx.compose.ui.graphics.Color(0x99000000))
+                    }
+                }
+                Gap()
+                Row {
+                    TextButton(onClick = onDismiss) { Text("ביטול") }
+                    Button(onClick = {
+                        val out = 512
+                        val r = out / boxPx
+                        val base = maxOf(boxPx / bmp.width, boxPx / bmp.height)
+                        val k = base * scale
+                        val tlx = boxPx / 2 - bmp.width * k / 2 + off.x
+                        val tly = boxPx / 2 - bmp.height * k / 2 + off.y
+                        val res = android.graphics.Bitmap.createBitmap(out, out, android.graphics.Bitmap.Config.ARGB_8888)
+                        val c = android.graphics.Canvas(res)
+                        c.drawColor(android.graphics.Color.WHITE)
+                        val m = android.graphics.Matrix().apply { postScale(k * r, k * r); postTranslate(tlx * r, tly * r) }
+                        c.drawBitmap(bmp, m, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                        onDone(res)
+                    }) { Text("שמור") }
+                }
+            }
+        }
+    }
+}
+
 
 // ============================ ONBOARDING ============================
 @OptIn(ExperimentalLayoutApi::class)
@@ -225,6 +310,8 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
     var ok by remember { mutableStateOf(ai.openaiKey) }
     var ob by remember { mutableStateOf(ai.openaiBase) }
     var om by remember { mutableStateOf(ai.openaiModel) }
+    var lu by remember { mutableStateOf(Auth.user(ctx)) }
+    var lp by remember { mutableStateOf("") }
     var lastBackup by remember { mutableStateOf(Backup.prefs(ctx).getLong("last", 0)) }
 
     fun save(f: (Profile) -> Profile) = scope.launch { repo.dao.saveProfile(f(repo.profile())); repo.changed() }
@@ -278,14 +365,27 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
                 }
             }
             SectionCard {
-                Title("תזכורת ונעילה")
+                Title("תזכורת")
                 RowSB { Text("תזכורת ערב אחת (לא בשבת וחג)"); Switch(pr.remindersOn, { v -> save { it.copy(remindersOn = v) } }) }
                 if (pr.remindersOn) Row(verticalAlignment = Alignment.CenterVertically) {
                     Sub("שעה:"); for (h in listOf(19, 20, 21, 22)) Chip("$h:00", pr.reminderHour == h) { save { it.copy(reminderHour = h) } }
                 }
+            }
+            SectionCard {
+                Title("כניסה לאפליקציה")
+                Sub(if (Auth.hasPassword(ctx)) "שם משתמש: " + Auth.user(ctx) else "עדיין לא הוגדרו שם משתמש וסיסמה")
+                OutlinedTextField(lu, { lu = it }, Modifier.fillMaxWidth(), label = { Text("שם משתמש") }, singleLine = true)
+                OutlinedTextField(lp, { lp = it }, Modifier.fillMaxWidth(), label = { Text("סיסמה חדשה") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                Row {
+                    Button(onClick = {
+                        if (lu.isBlank() || lp.length < 4) toast(ctx, "שם משתמש וסיסמה של 4 תווים לפחות")
+                        else { Auth.set(ctx, lu, lp); lp = ""; toast(ctx, "נשמר") }
+                    }) { Text("שמור") }
+                }
+                Gap()
                 RowSB {
-                    Text("נעילה בטביעת אצבע")
-                    Switch(pr.appLock, { v -> authenticate(act, if (v) "הפעלת נעילה" else "ביטול נעילה", { save { it.copy(appLock = v) } }) })
+                    Column(Modifier.weight(1f)) { Text("לבקש כניסה בפתיחה"); Sub("סיסמה או טביעת אצבע") }
+                    Switch(pr.appLock, { v -> authenticate(act, if (v) "הפעלת כניסה" else "ביטול כניסה", { save { it.copy(appLock = v) } }) })
                 }
             }
             SectionCard {
@@ -346,7 +446,7 @@ fun FoodsScreen(repo: Repo, nav: Nav) {
     val t = tick()
     var q by remember { mutableStateOf("") }
     var foods by remember { mutableStateOf<List<Food>>(emptyList()) }
-    LaunchedEffect(t, q) { foods = if (q.isBlank()) repo.dao.foods() else repo.dao.searchFoods(q.trim()) }
+    LaunchedEffect(t, q) { foods = if (q.isBlank()) repo.ranked(null).all else repo.search(q, null) }
     Column(Modifier.fillMaxSize().imePadding()) {
         TopBar("המאכלים שלי", nav) { TextButton(onClick = { nav.go(Scr.Edit(null, null, null)) }) { Text("+ חדש") } }
         OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text("חיפוש") }, singleLine = true)

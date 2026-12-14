@@ -121,8 +121,6 @@ fun QuickSheet(repo: Repo, nav: Nav, onDismiss: () -> Unit) {
             val m = missed
             if (m != null) Big("📝 ${Days.label(m)} לא תועד") { leave() }
             if (Days.dow(today) == pr.weighDay && !weighed && hour < 13) Big("⚖️ יום שקילה, להזין משקל") { weighDialog = true }
-            if (Days.dow(today) == 5 && hour >= 9) Big("🕯 להכניס את השבת מראש") { leave(Scr.Chat(today + 1, 2, true)) }
-            if (Days.isShabbat(today) && hour >= 17) Big("🕯 שבוע טוב! לתעד את השבת") { leave(Scr.Chat(today, 2, true)) }
             if (hour >= 18 && steps == 0) Big("👟 להזין צעדים מהשעון") { stepsDialog = true }
 
             Title("מה אכלת ל" + Repo.mealName(meal) + "?")

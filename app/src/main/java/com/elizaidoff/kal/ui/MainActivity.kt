@@ -9,6 +9,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,12 +48,11 @@ import kotlinx.coroutines.launch
 
 sealed class Scr {
     data object Home : Scr()
-    data class Add(val day: Long, val meal: Int) : Scr()
+    data class Add(val day: Long, val meal: Int, val action: String? = null) : Scr()
     data class Log(val foodId: Long, val day: Long, val meal: Int) : Scr()
     data class Edit(val foodId: Long?, val day: Long?, val meal: Int?, val prefill: Prefill? = null) : Scr()
     data class Chat(val day: Long, val meal: Int, val shabbat: Boolean = false) : Scr()
     data object Progress : Scr()
-    data object Photos : Scr()
     data object Foods : Scr()
     data object Meals : Scr()
     data object Settings : Scr()
@@ -65,6 +70,12 @@ data class Prefill(
 class Nav {
     val stack = mutableStateListOf<Scr>(Scr.Home)
     val top get() = stack.last()
+    /** Day shown on "היום" – kept here so it survives going to another screen and back. */
+    var day by mutableStateOf(Days.today())
+    /** 0 = אוכל, 1 = משקל, 2 = פעילות */
+    var tab by mutableStateOf(0)
+    /** Switch the bottom-bar root (Home / Progress). */
+    fun root(s: Scr) { stack.clear(); stack.add(s) }
     fun go(s: Scr) { stack.add(s) }
     fun back() { if (stack.size > 1) stack.removeAt(stack.size - 1) }
     fun home() { while (stack.size > 1) stack.removeAt(stack.size - 1) }
@@ -94,7 +105,6 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (lockOn) unlocked = false
         stoppedAt = System.currentTimeMillis()
     }
 
@@ -103,7 +113,7 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         // back after a real break (not just a camera or file picker): show the quick screen again
-        if (stoppedAt > 0 && System.currentTimeMillis() - stoppedAt > 60_000) quick = true
+        if (stoppedAt > 0 && System.currentTimeMillis() - stoppedAt > 60_000) { quick = true; if (lockOn) unlocked = false }
     }
 
     @Composable
@@ -132,31 +142,52 @@ class MainActivity : FragmentActivity() {
                 return@Column
             }
             BackHandler(nav.stack.size > 1) { nav.back() }
-            when (val s = nav.top) {
+            val showBar = nav.top is Scr.Home || nav.top is Scr.Progress
+            Column(Modifier.weight(1f)) { when (val s = nav.top) {
                 is Scr.Home -> HomeScreen(repo, nav)
-                is Scr.Add -> AddScreen(repo, nav, s.day, s.meal)
+                is Scr.Add -> AddScreen(repo, nav, s.day, s.meal, s.action)
                 is Scr.Log -> LogScreen(repo, nav, s.foodId, s.day, s.meal)
                 is Scr.Edit -> EditFoodScreen(repo, nav, s)
                 is Scr.Chat -> ChatScreen(repo, nav, s.day, s.meal, s.shabbat)
                 is Scr.Progress -> ProgressScreen(repo, nav)
-                is Scr.Photos -> PhotosScreen(repo, nav)
                 is Scr.Foods -> FoodsScreen(repo, nav)
                 is Scr.Meals -> MealsScreen(repo, nav)
                 is Scr.Settings -> SettingsScreen(repo, nav)
-            }
+            } }
+            if (showBar) BottomBar(nav)
         }
     }
 
     @Composable
     private fun LockScreen(onOk: () -> Unit) {
-        LaunchedEffect(Unit) { authenticate(this@MainActivity, "פתיחת קל", onOk) }
+        val ctx = this@MainActivity
+        val hasPw = Auth.hasPassword(ctx)
+        var user by remember { mutableStateOf(Auth.user(ctx)) }
+        var pw by remember { mutableStateOf("") }
+        var err by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { authenticate(this@MainActivity, "כניסה לקל", onOk) }
         Column(
-            Modifier.fillMaxSize().padding(32.dp),
+            Modifier.fillMaxSize().background(Navy).padding(32.dp),
             verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("קל", fontSize = 64.sp, fontWeight = FontWeight.Black, color = Teal)
+            Text("קל", fontSize = 64.sp, fontWeight = FontWeight.Black, color = Color.White)
             Gap(24)
-            Button(onClick = { authenticate(this@MainActivity, "פתיחת קל", onOk) }) { Text("פתח בטביעת אצבע") }
+            if (hasPw) {
+                val tf = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White, focusedBorderColor = Color.White,
+                    unfocusedBorderColor = Color(0x88FFFFFF), focusedLabelColor = Color.White, unfocusedLabelColor = Color(0xCCFFFFFF), cursorColor = Color.White
+                )
+                OutlinedTextField(user, { user = it; err = false }, Modifier.fillMaxWidth(), label = { Text("שם משתמש") }, singleLine = true, colors = tf)
+                Gap()
+                OutlinedTextField(pw, { pw = it; err = false }, Modifier.fillMaxWidth(), label = { Text("סיסמה") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(), colors = tf)
+                if (err) Text("שם משתמש או סיסמה שגויים", color = Color(0xFFFFB4AB))
+                Gap(12)
+                Button(onClick = { if (Auth.check(ctx, user, pw)) onOk() else err = true }, Modifier.fillMaxWidth(),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Navy)) { Text("כניסה") }
+                Gap()
+            }
+            TextButton(onClick = { authenticate(this@MainActivity, "כניסה לקל", onOk) }) { Text("👆 כניסה בטביעת אצבע", color = Color.White, fontSize = 16.sp) }
         }
     }
 

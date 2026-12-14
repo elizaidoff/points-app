@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -104,7 +105,7 @@ fun FoodIcon(f: Food, sizeDp: Int = 40) {
 // ============================ ADD ============================
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int) {
+fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int, action: String? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val ai = remember { AiSettings(ctx) }
@@ -116,6 +117,8 @@ fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int) {
     var matches by remember { mutableStateOf<List<Food>?>(null) }
     val pending by repo.dao.pendingFlow().collectAsStateCompat()
 
+    var found by remember { mutableStateOf<List<Food>>(emptyList()) }
+    LaunchedEffect(q, t) { found = if (q.isBlank()) emptyList() else repo.search(q, meal) }
     LaunchedEffect(t) {
         ranked = repo.ranked(meal)
         meals = repo.dao.meals().filter { !it.isShabbat }
@@ -198,6 +201,9 @@ fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int) {
             .addOnFailureListener { toast(ctx, "הסריקה לא הצליחה") }
     }
 
+    LaunchedEffect(action) {
+        if (action == "SCAN") { nav.stack[nav.stack.size - 1] = Scr.Add(day, meal); scan() }
+    }
     Column(Modifier.fillMaxSize().imePadding()) {
         TopBar("הוספה ל" + Repo.mealName(meal) + if (day != Days.today()) " · " + Days.label(day) else "", nav)
         OutlinedTextField(
@@ -250,8 +256,6 @@ fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int) {
                     item { Sub("   כל המאכלים") }
                     items(r.rest, key = { "a" + it.id }) { f -> FoodRowAuto(repo, f, day, { nav.go(Scr.Log(f.id, day, meal)) }, { quickLog(f) }) }
                 } else {
-                    val qq = q.trim()
-                    val found = r.all.filter { it.name.contains(qq) }
                     items(found, key = { "s" + it.id }) { f -> FoodRowAuto(repo, f, day, { nav.go(Scr.Log(f.id, day, meal)) }, { quickLog(f) }) }
                 }
             }
@@ -567,29 +571,48 @@ fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean) {
         }
     }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
-        TopBar(if (shabbat) "השבת בצ'אט" else "צ'אט · " + Repo.mealName(meal), nav)
+    Column(Modifier.fillMaxSize().imePadding().background(Color(0xFFF3F4F8))) {
+        // WW-style coach chat header
+        Row(Modifier.fillMaxWidth().background(Navy).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "חזרה", tint = Color.White) }
+            Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
+                Text("🥗", fontSize = 20.sp)
+            }
+            HGap(10)
+            Column(Modifier.weight(1f)) {
+                Text("המאמן התזונתי", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("● זמין · " + Repo.mealName(meal) + " · " + Days.label(day), color = Color(0xFF9BE7A5), fontSize = 12.sp)
+            }
+        }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state = listState) {
+            item { Gap(8) }
             items(msgs) { m ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (m.fromUser) Arrangement.Start else Arrangement.End) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (m.fromUser) Arrangement.Start else Arrangement.End, verticalAlignment = Alignment.Bottom) {
+                    if (!m.fromUser) Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Sky), contentAlignment = Alignment.Center) { Text("🥗", fontSize = 13.sp) }
+                    if (!m.fromUser) HGap(6)
                     Column(
-                        Modifier.clip(RoundedCornerShape(16.dp))
-                            .background(if (m.fromUser) Teal else MaterialTheme.colorScheme.surface)
+                        Modifier.widthIn(max = 300.dp)
+                            .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = if (m.fromUser) 4.dp else 18.dp, bottomEnd = if (m.fromUser) 18.dp else 4.dp))
+                            .background(if (m.fromUser) Teal else Color.White)
                             .padding(12.dp)
                     ) {
-                        Text(m.text, color = if (m.fromUser) Color.White else MaterialTheme.colorScheme.onSurface)
+                        Text(m.text, color = if (m.fromUser) Color.White else Color(0xFF1F2937), fontSize = 15.sp)
                         m.result?.let { r -> EstimateCard(repo, nav, r, day, meal, shabbat) }
                     }
                 }
             }
-            if (busy) item { Row(Modifier.padding(8.dp)) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); HGap(); Text("חושב…") } }
+            if (busy) item { Row(Modifier.padding(8.dp)) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); HGap(); Sub("מקליד…") } }
         }
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (image != null) Sub("   📷 תמונה מצורפת")
+        Row(Modifier.fillMaxWidth().background(Color.White).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { val (f, u) = camFile(ctx); pendingCam = f; cam.launch(u) }) {
                 Icon(Icons.Filled.CameraAlt, "תמונה", tint = if (image != null) Teal else Soft)
             }
-            OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("מה אכלת?") }, maxLines = 4)
-            IconButton(onClick = { send() }, enabled = !busy) { Icon(Icons.AutoMirrored.Filled.Send, "שלח", tint = Teal) }
+            OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("כתוב הודעה…") }, maxLines = 4, shape = RoundedCornerShape(24.dp))
+            HGap(4)
+            Box(Modifier.size(44.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (busy) Soft else Teal).clickable(enabled = !busy) { send() }, contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Filled.Send, "שלח", tint = Color.White)
+            }
         }
     }
 }

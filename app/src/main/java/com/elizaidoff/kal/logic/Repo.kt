@@ -326,6 +326,17 @@ class Repo(private val ctx: Context) {
 
     suspend fun suggestions(day: Long, meal: Int): List<Food> = ranked(meal).all.take(24)
 
+    /** Forgiving search; your popular, recent and own foods rank above database foods. */
+    suspend fun search(q: String, meal: Int?): List<Food> {
+        val r = ranked(meal)
+        val boost = HashMap<Long, Int>()
+        r.popular.forEachIndexed { i, f -> boost[f.id] = 400 - i }
+        r.recent.forEachIndexed { i, f -> boost.putIfAbsent(f.id, 250 - i) }
+        return r.all.map { f -> f to Search.score(q, f.name) }.filter { it.second > 0 }
+            .map { (f, sc) -> f to sc + (boost[f.id] ?: 0) + (if (f.source != "TZ") 150 else 0) }
+            .sortedByDescending { it.second }.map { it.first }.take(80)
+    }
+
     /** Last way this food was logged (serving, qty, choices) – used as default. */
     suspend fun lastUse(foodId: Long): LogEntry? = dao.lastLogOf(foodId)
 

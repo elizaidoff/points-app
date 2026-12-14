@@ -181,9 +181,45 @@ private val SUGAR = listOf(
     Opt("ממתיק", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 )
 
+/**
+ * Generic foods come from Tzameret, the Israeli Ministry of Health national nutrient database
+ * (data.gov.il, open licence). Built into assets/tzameret.json at development time.
+ */
+suspend fun loadTzameret(ctx: android.content.Context, dao: KalDao) {
+    val sp = ctx.getSharedPreferences("upgrades", android.content.Context.MODE_PRIVATE)
+    if (sp.getInt("tz", 0) >= 1) return
+    // retire the old hand-made list (keep drinks with options and anything already logged)
+    val used = dao.allLogs().mapNotNull { it.foodId }.toSet() + dao.allMealItems().mapNotNull { it.foodId }
+    for (f in dao.allFoods().filter { it.source == "BASE" }) {
+        if (dao.groups(f.id).isNotEmpty()) continue
+        if (f.id in used) dao.updateFood(f.copy(hidden = true)) else { dao.deleteServings(f.id); dao.deleteFood(f) }
+    }
+    val text = ctx.assets.open("tzameret.json").bufferedReader().use { it.readText() }
+    val arr = org.json.JSONArray(text)
+    fun d(o: org.json.JSONObject, k: String): Double? = if (o.isNull(k)) null else o.optDouble(k).takeIf { !it.isNaN() }
+    val chunk = 500
+    var i = 0
+    while (i < arr.length()) {
+        val part = (i until minOf(arr.length(), i + chunk)).map { arr.getJSONObject(it) }
+        val ids = dao.insertFoods(part.map { o ->
+            Food(name = o.getString("n"), kcal = o.getDouble("k"), protein = o.getDouble("p"), carbs = o.getDouble("c"),
+                sugar = d(o, "s"), fat = o.getDouble("f"), satFat = d(o, "sf"), zero = o.optString("z"),
+                source = "TZ", approx = false, icon = o.optString("i"))
+        })
+        val sv = mutableListOf<Serving>()
+        part.forEachIndexed { j, o ->
+            val v = o.optJSONArray("v") ?: return@forEachIndexed
+            for (x in 0 until v.length()) { val e = v.getJSONArray(x); sv += Serving(foodId = ids[j], label = e.getString(0), grams = e.getDouble(1), sort = x) }
+        }
+        dao.insertServings(sv)
+        i += chunk
+    }
+    sp.edit().putInt("tz", 1).apply()
+}
+
 suspend fun seedIfEmpty(dao: KalDao) {
     if (dao.foodCount() > 0) return
-    for (s in SEED) {
+    for (s in emptyList<S>()) {
         val id = dao.insertFood(
             Food(
                 name = s.name, kcal = s.kcal, protein = s.p, carbs = s.c, sugar = s.sug, fat = s.f,

@@ -51,14 +51,17 @@ import androidx.fragment.app.FragmentActivity
 import com.elizaidoff.kal.logic.Bus
 import java.io.File
 
-val Teal = Color(0xFF0F9A97)
-val TealLight = Color(0xFF14B8A6)
+// WW-like palette: royal blue accent, deep navy header
+val Teal = Color(0xFF2F4FE0)
+val TealLight = Color(0xFF8EA2FF)
+val Navy = Color(0xFF13137A)
+val Sky = Color(0xFFDDE4FF)
 val Warm = Color(0xFFF59E0B)
 val Soft = Color(0xFF6B7280)
 
 private val Light: ColorScheme = lightColorScheme(
     primary = Teal, onPrimary = Color.White, secondary = TealLight, tertiary = Warm,
-    background = Color(0xFFF6F7F9), surface = Color.White, surfaceVariant = Color(0xFFEFF3F3)
+    background = Color(0xFFF3F4F8), surface = Color.White, surfaceVariant = Color(0xFFEEF1FA)
 )
 private val Dark: ColorScheme = darkColorScheme(
     primary = TealLight, onPrimary = Color.Black, secondary = Teal, tertiary = Warm

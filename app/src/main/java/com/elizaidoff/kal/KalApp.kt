@@ -13,6 +13,8 @@ class KalApp : Application() {
         Schedules.init(this)
         appScope.launch {
             seedIfEmpty(KalDb.get(this@KalApp).dao())
+            com.elizaidoff.kal.data.loadTzameret(this@KalApp, KalDb.get(this@KalApp).dao())
+            com.elizaidoff.kal.logic.Bus.bump()
             val sp = getSharedPreferences("upgrades", MODE_PRIVATE)
             if (sp.getInt("points", 0) < 2) {
                 com.elizaidoff.kal.logic.Repo(this@KalApp).recomputeAllPoints()

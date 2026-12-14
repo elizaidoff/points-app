@@ -198,6 +198,10 @@ interface KalDao {
     fun pendingFlow(): Flow<List<PendingPhoto>>
 
     // ---- backup helpers
+    @Delete suspend fun deleteFood(f: Food)
+    @Insert suspend fun insertFoods(x: List<Food>): List<Long>
+    @Insert suspend fun insertServings(x: List<Serving>)
+
     @Query("SELECT * FROM Serving") suspend fun allServings(): List<Serving>
     @Query("SELECT * FROM OptionGroup") suspend fun allGroups(): List<OptionGroup>
     @Query("SELECT * FROM OptionChoice") suspend fun allChoices(): List<OptionChoice>
