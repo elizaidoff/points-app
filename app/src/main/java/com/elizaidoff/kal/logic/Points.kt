@@ -44,8 +44,8 @@ object Points {
         return Budget(daily, 35)
     }
 
-    // ---- activity: conservative but not extreme — 60% of the estimated net calories, rounded up
-    private const val ACTIVITY_SHARE = 0.6
+    // ---- activity: conservative but not extreme — 90% of the estimated net calories (1h brisk walk ≈ 8 at 96 kg), rounded up
+    private const val ACTIVITY_SHARE = 0.9
     /** net kcal per step ≈ 0.00036 × body weight, i.e. ~0.035 at 96 kg */
     fun stepPoints(steps: Int, coveredByActivities: Int, kg: Double): Int {
         val extra = max(0, steps - coveredByActivities - 3000)
