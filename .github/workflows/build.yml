@@ -3,6 +3,8 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -21,3 +23,11 @@ jobs:
         with:
           name: kal-apk
           path: app/build/outputs/apk/release/*.apk
+      - name: Publish APK to apk branch
+        run: |
+          mkdir /tmp/out && cp app/build/outputs/apk/release/*.apk /tmp/out/kal.apk
+          cd /tmp/out
+          git init -q -b apk
+          git config user.name ci && git config user.email ci@users.noreply.github.com
+          git add kal.apk && git commit -qm "apk ${GITHUB_RUN_NUMBER}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" apk
