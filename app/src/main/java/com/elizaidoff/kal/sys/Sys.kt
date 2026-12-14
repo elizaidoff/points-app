@@ -281,7 +281,10 @@ object Schedules {
 
 // ===================== widget =====================
 class KalWidget : AppWidgetProvider() {
-    override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) { requestUpdate(ctx) }
+    override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
+        val pending = goAsync()
+        appScope.launch { try { render(ctx.applicationContext) } catch (_: Exception) {} finally { pending.finish() } }
+    }
 
     companion object {
         fun requestUpdate(ctx: Context) {
@@ -291,7 +294,7 @@ class KalWidget : AppWidgetProvider() {
             }
         }
 
-        private suspend fun render(ctx: Context) {
+        suspend fun render(ctx: Context) {
             val mgr = AppWidgetManager.getInstance(ctx)
             val ids = mgr.getAppWidgetIds(ComponentName(ctx, KalWidget::class.java))
             if (ids.isEmpty()) return

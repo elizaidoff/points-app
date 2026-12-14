@@ -136,7 +136,7 @@ fun Onboarding(repo: Repo) {
             }
             1 -> {
                 Title("איזה צבע?")
-                Sub("הצבע קובע את האיזון בין כמות הנקודות לבין מה שחופשי (0). אפשר להחליף בהגדרות, וזה ייכנס לתוקף מהשבוע הבא.")
+                Sub("הצבע קובע את האיזון בין כמות הנקודות לבין מה שחופשי (0). אפשר להחליף בכל יום בהגדרות.")
                 Gap()
                 val kg = num(weight) ?: 90.0
                 for (c in listOf("G", "B", "P")) {
@@ -259,7 +259,7 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
                     Button(onClick = {
                         save { it.copy(name = name.trim(), male = male, birthYear = birth.toIntOrNull() ?: it.birthYear,
                             heightCm = num(height) ?: it.heightCm, goalWeightKg = num(goal) ?: it.goalWeightKg) }
-                        toast(ctx, "נשמר. התקציב יתעדכן מהשבוע הבא.")
+                        toast(ctx, "נשמר")
                     }) { Text("שמור") }
                 }
             }
@@ -267,9 +267,9 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
                 Title("התוכנית")
                 Sub("עכשיו: $daily")
                 Gap()
-                Sub("צבע" + (pr.pendingColor?.let { " · ישתנה ל" + Points.colorName(it) + " מהשבוע הבא" } ?: ""))
-                Row { for (c in listOf("G", "B", "P")) Chip(Points.colorName(c), (pr.pendingColor ?: pr.color) == c) { save { it.copy(pendingColor = if (c == it.color) null else c) } } }
-                Sub(colorHelp[pr.pendingColor ?: pr.color]!!)
+                Sub("צבע (מתחלף מהיום והלאה, הימים הקודמים נשארים כמו שהיו)")
+                Row { for (c in listOf("G", "B", "P")) Chip(Points.colorName(c), pr.color == c) { if (c != pr.color) scope.launch { repo.setColor(c); toast(ctx, "עברת ל" + Points.colorName(c)) } } }
+                Sub(colorHelp[pr.color]!!)
                 Gap()
                 DayPicker("יום שקילה", pr.weighDay) { d -> save { it.copy(weighDay = d) } }
                 Gap()

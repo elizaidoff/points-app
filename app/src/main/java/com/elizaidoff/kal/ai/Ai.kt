@@ -43,7 +43,19 @@ data class AiNutr(
 
 data class LabelResult(val per100: AiNutr, val sizes: List<Pair<String, Double>>, val icon: String)
 
+/** One component of a described meal. zeroCat says which ZeroPoint group it belongs to (or NONE). */
+data class AiItem(val name: String, val amount: String, val grams: Double, val nutr: AiNutr, val zeroCat: String, val icon: String) {
+    /** Which plan colors count this item as ZeroPoint. */
+    val zeroColors: String get() = when (zeroCat) {
+        "FRUIT_VEG" -> "GBP"
+        "EGG", "POULTRY_BREAST", "FISH", "LEGUMES", "CORN_PEAS", "YOGURT0", "TOFU" -> "BP"
+        "POTATO", "WHOLE_GRAIN" -> "P"
+        else -> ""
+    }
+}
+
 data class EstimateResult(
+    val items: List<AiItem>,
     val name: String,
     val amount: String,
     val grams: Double,
@@ -79,24 +91,45 @@ object Ai {
     suspend fun estimate(s: AiSettings, text: String, image: File?, history: List<Pair<String, String>>): EstimateResult {
         val hist = if (history.isEmpty()) "" else "היסטוריית השיחה:\n" + history.joinToString("\n") { (r, t) -> "$r: $t" } + "\n\n"
         val prompt = """${hist}המשתמש מתאר מה הוא אכל: "$text"
-הערך את הערכים התזונתיים של כל מה שתואר (יחד, כמנה אחת), לפי הכמות שתוארה. אם הכמות לא צוינה, הנח מנה טיפוסית ורשום אותה.
+פרק את מה שתואר לרכיבים נפרדים (למשל "טוסט עם ירקות" = לחם טוסט, גבינה צהובה, עגבנייה, מלפפון). מאכל שהוא יחידה אחת מוכנה (צ'ולנט, קוגל, פיצה, חטיף) הוא רכיב אחד.
+לכל רכיב תן ערכים תזונתיים לפי הכמות שתוארה. אם הכמות לא צוינה, הנח מנה טיפוסית ורשום אותה.
+לכל רכיב קבע zeroCat, רק עבור רכיב טהור ולא מעובד שאפשר לזהות כך:
+FRUIT_VEG = פרי או ירק טרי/קפוא בלי שמן ובלי סוכר (לא תפוח אדמה, לא אבוקדו, לא פרי מיובש, לא מיץ)
+EGG = ביצה (בלי שמן טיגון)
+POULTRY_BREAST = חזה עוף או הודו בלי עור
+FISH = דג או פירות ים (בלי ציפוי ובלי שמן)
+LEGUMES = קטניות מבושלות (עדשים, חומוס גרגרים, שעועית) לא חומוס ממרח
+CORN_PEAS = תירס או אפונה
+YOGURT0 = יוגורט טבעי 0% בלי סוכר
+TOFU = טופו
+POTATO = תפוח אדמה או בטטה בלי שמן
+WHOLE_GRAIN = אורז מלא, שיבולת שועל, קינואה, פסטה מחיטה מלאה, כוסמת
+NONE = כל השאר (כולל כל מה שמטוגן, ברוטב, עם שמן, מעובד, או מאכל מורכב)
 החזר JSON:
-{"name": "שם קצר למאכל לשמירה, למשל צ'ולנט ממוטיס",
- "icon": "אימוג'י אחד שמתאים למאכל",
- "amount": "תיאור הכמות, למשל חצי ליטר",
- "grams": מספר (משקל משוער בגרמים של כל הכמות),
- "total": {"kcal": מספר, "protein": מספר, "carbs": מספר, "sugar": מספר, "fat": מספר, "satFat": מספר},
+{"name": "שם קצר לכל הארוחה, למשל טוסט עם ירקות",
+ "icon": "אימוג'י אחד",
+ "items": [{"name": "שם הרכיב", "icon": "אימוג'י", "amount": "כמות, למשל 2 פרוסות", "grams": מספר,
+            "kcal": מספר, "protein": מספר, "carbs": מספר, "sugar": מספר, "fat": מספר, "satFat": מספר, "zeroCat": "..."}],
  "confidence": "גבוה" או "בינוני" או "נמוך",
  "note": "משפט קצר על ההנחות",
- "question": null או שאלה אחת קצרה רק אם בלי תשובה אי אפשר להעריך,
- "sizes": [{"label": "מנה רגילה", "grams": מספר}, ...]}"""
+ "question": null או שאלה אחת קצרה רק אם בלי תשובה אי אפשר להעריך}"""
         val j = ask(s, prompt, image)
-        val total = parseNutr(j.getJSONObject("total"), j.optString("name", text))
         val q = if (j.isNull("question")) null else j.optString("question").takeIf { it.isNotBlank() && it != "null" }
+        val arr = j.optJSONArray("items") ?: JSONArray()
+        val items = (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val nm = o.optString("name", "")
+            if (nm.isBlank()) null else AiItem(nm, o.optString("amount", ""), o.optDouble("grams", 0.0).let { if (it.isNaN()) 0.0 else it },
+                parseNutr(o, nm), o.optString("zeroCat", "NONE"), o.optString("icon", "🍽️"))
+        }
+        val tot = items.fold(AiNutr(j.optString("name", text), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)) { acc, it ->
+            acc.copy(kcal = acc.kcal + it.nutr.kcal, protein = acc.protein + it.nutr.protein, carbs = acc.carbs + it.nutr.carbs,
+                sugar = (acc.sugar ?: 0.0) + (it.nutr.sugar ?: 0.0), fat = acc.fat + it.nutr.fat, satFat = (acc.satFat ?: 0.0) + (it.nutr.satFat ?: 0.0))
+        }
         return EstimateResult(
-            name = j.optString("name", text), amount = j.optString("amount", ""), grams = j.optDouble("grams", 0.0),
-            total = total, confidence = j.optString("confidence", ""), note = j.optString("note", ""), question = q,
-            sizes = parseSizes(j), icon = j.optString("icon", "🍽️")
+            items = items, name = j.optString("name", text), amount = "", grams = items.sumOf { it.grams },
+            total = tot, confidence = j.optString("confidence", ""), note = j.optString("note", ""), question = q,
+            sizes = emptyList(), icon = j.optString("icon", "🍽️")
         )
     }
 

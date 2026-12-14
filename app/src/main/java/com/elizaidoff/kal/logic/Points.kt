@@ -26,30 +26,28 @@ object Points {
     fun colorName(c: String) = when (c) { "B" -> "כחול"; "P" -> "סגול"; else -> "ירוק" }
     fun colorFloor(c: String) = when (c) { "B" -> 23; "P" -> 16; else -> 30 }
 
-    /** kcal the ZeroPoint foods of each color are expected to add per day. */
-    private fun zeroAllowance(c: String) = when (c) { "B" -> 400.0; "P" -> 650.0; else -> 150.0 }
-
-    data class Budget(val daily: Int, val weekly: Int, val targetKcal: Int)
+    data class Budget(val daily: Int, val weekly: Int)
 
     /**
-     * Daily target from Mifflin-St Jeor, light activity factor (walking is counted separately
-     * as activity points), fixed deficit, calorie floor; then converted to points.
+     * The classic WW allowance table (sex, age, first digits of weight in pounds, height),
+     * as published for the older plans. Green = the table total (min 30), Blue = 7 less (min 23),
+     * Purple = 14 less (min 16). Weekly points: 35 for everyone.
      */
     fun budget(male: Boolean, age: Int, heightCm: Double, weightKg: Double, color: String): Budget {
-        val bmr = 10 * weightKg + 6.25 * heightCm - 5 * age + if (male) 5 else -161
-        val tdee = bmr * 1.2
-        val floorKcal = if (male) 1500.0 else 1200.0
-        val target = max(tdee - 750.0, floorKcal)
-        val daily = max(colorFloor(color), ((target - zeroAllowance(color)) / 33.0).roundToInt())
-        val weekly = (daily * 0.7).roundToInt()
-        return Budget(daily, weekly, target.roundToInt())
+        val sex = if (male) 8 else 2
+        val agePts = when { age <= 26 -> 4; age <= 37 -> 3; age <= 47 -> 2; age <= 58 -> 1; else -> 0 }
+        val lbsPts = (weightKg * 2.20462 / 10.0).toInt()
+        val heightPts = when { heightCm < 155.0 -> 0; heightCm <= 178.0 -> 1; else -> 2 }
+        val table = sex + agePts + lbsPts + heightPts
+        val daily = when (color) { "B" -> max(23, table - 7); "P" -> max(16, table - 14); else -> max(30, table) }
+        return Budget(daily, 35)
     }
 
     // ---- activity (conservative)
     /** net kcal per step ≈ 0.00036 × body weight, i.e. ~0.035 at 96 kg */
     fun stepPoints(steps: Int, coveredByActivities: Int, kg: Double): Int {
         val extra = max(0, steps - coveredByActivities - 3000)
-        return floor(extra * 0.00036 * kg / 33.0).toInt()
+        return (extra * 0.00036 * kg / 33.0).roundToInt()
     }
 
     fun met(type: String) = when (type) {
@@ -59,7 +57,7 @@ object Points {
     fun stepsPerMinute(type: String) = when (type) { "WALK" -> 100; "BRISK" -> 115; else -> 0 }
 
     fun activityPoints(type: String, minutes: Int, kg: Double): Int =
-        floor((met(type) - 1.0) * kg * minutes / 60.0 / 33.0).toInt()
+        ((met(type) - 1.0) * kg * minutes / 60.0 / 33.0).roundToInt()
 
     fun activityName(type: String) = when (type) {
         "WALK" -> "הליכה"; "BRISK" -> "הליכה מהירה"; "LIGHT" -> "פעילות קלה"; "MODERATE" -> "פעילות בינונית"; "HARD" -> "פעילות מאומצת"; else -> type
@@ -107,20 +105,22 @@ object WeekMath {
      * @param activity activity points per day
      */
     fun compute(
-        weekStart: Long, today: Long, daily: Int, weekly: Int,
+        weekStart: Long, today: Long, dailyByDay: Map<Long, Int>, weekly: Int,
         used: Map<Long, Int>, activity: Map<Long, Int>, documented: Set<Long>
     ): WeekCalc {
+        val daily = dailyByDay[today] ?: 0
         val lastDay = weekStart + 6
         val roll = mutableMapOf<Long, Int>()
         var bank = weekly
         var d = weekStart
         while (d <= minOf(today, lastDay)) {
             val u = used[d] ?: 0
+            val dd = dailyByDay[d] ?: daily
             bank += activity[d] ?: 0
-            if (u > daily) bank -= (u - daily)
+            if (u > dd) bank -= (u - dd)
             // unused points roll into the bank only for finished, documented days (not the last day)
-            if (d < today && d != lastDay && d in documented && u < daily) {
-                val r = minOf(4, daily - u)
+            if (d < today && d != lastDay && d in documented && u < dd) {
+                val r = minOf(4, dd - u)
                 roll[d] = r
                 bank += r
             }

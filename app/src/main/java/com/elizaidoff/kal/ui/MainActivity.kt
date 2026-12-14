@@ -74,6 +74,7 @@ class Nav {
 class MainActivity : FragmentActivity() {
     private var unlocked by mutableStateOf(false)
     private var lockOn by mutableStateOf(false)
+    private var quick by mutableStateOf(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,6 +95,15 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         if (lockOn) unlocked = false
+        stoppedAt = System.currentTimeMillis()
+    }
+
+    private var stoppedAt = 0L
+
+    override fun onStart() {
+        super.onStart()
+        // back after a real break (not just a camera or file picker): show the quick screen again
+        if (stoppedAt > 0 && System.currentTimeMillis() - stoppedAt > 60_000) quick = true
     }
 
     @Composable
@@ -116,7 +126,11 @@ class MainActivity : FragmentActivity() {
                 LockScreen { unlocked = true }
                 return@Column
             }
-            val nav = remember { Nav().also { if (startMeal >= 0) it.go(Scr.Add(Days.today(), startMeal)) } }
+            val nav = remember { Nav().also { if (startMeal >= 0) { it.go(Scr.Add(Days.today(), startMeal)); quick = false } } }
+            if (quick && nav.stack.size == 1) {
+                QuickSheet(repo, nav) { quick = false }
+                return@Column
+            }
             BackHandler(nav.stack.size > 1) { nav.back() }
             when (val s = nav.top) {
                 is Scr.Home -> HomeScreen(repo, nav)

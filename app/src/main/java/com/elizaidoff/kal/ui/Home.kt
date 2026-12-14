@@ -350,7 +350,7 @@ fun EntryRow(e: LogEntry, onClick: () -> Unit, onDelete: () -> Unit) {
 }
 
 @Composable
-private fun StepsDialog(current: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+fun StepsDialog(current: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
     var v by remember { mutableStateOf(if (current > 0) current.toString() else "") }
     AlertDialog(
         onDismissRequest = onDismiss,

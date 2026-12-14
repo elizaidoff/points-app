@@ -32,21 +32,45 @@ class Repo(private val ctx: Context) {
 
     fun age(p: Profile): Int = LocalDate.now().year - p.birthYear
 
-    /** Weight used for budgets: average of the last three weigh-ins (trend, not a single reading). */
-    suspend fun trendWeight(p: Profile): Double {
-        val w = dao.weights()
-        if (w.isEmpty()) return p.startWeightKg
-        val last = w.takeLast(3)
-        return last.sumOf { it.kg } / last.size
-    }
+    /** Weight that applies on [day]: the last weigh-in on or before it. */
+    suspend fun weightOn(p: Profile, day: Long): Double =
+        dao.weights().lastOrNull { it.day <= day }?.kg ?: p.startWeightKg
 
     suspend fun currentWeight(p: Profile): Double = dao.weights().lastOrNull()?.kg ?: p.startWeightKg
 
-    /** Rules for the week containing [day]; frozen when first needed. Pending changes apply here. */
+    // Color history is kept in the WeekRule table under negative keys (-day), so it is backed up too.
+    suspend fun colorOn(p: Profile, day: Long): String =
+        dao.weekRules().filter { it.weekStart < 0 && -it.weekStart <= day }.maxByOrNull { -it.weekStart }?.color ?: p.color
+
+    /** Change color from [from] onward (today by default). Past days keep their color. */
+    suspend fun setColor(c: String, from: Long = Days.today()) {
+        val p = profile()
+        if (dao.weekRules().none { it.weekStart < 0 }) dao.saveWeekRule(WeekRule(-minOf(p.createdDay, from - 1), 0, 0, p.color, 0.0))
+        dao.saveWeekRule(WeekRule(-from, 0, 0, c, 0.0))
+        dao.saveProfile(p.copy(color = c, pendingColor = null))
+        recomputeLogs(from)
+        changed()
+    }
+
+    /** Re-evaluate ZeroPoint status of logged foods from [from] onward (after a color change). */
+    suspend fun recomputeLogs(from: Long) {
+        val p = profile()
+        val logs = dao.allLogs().filter { it.day >= from && it.foodId != null }
+        val colors = HashMap<Long, String>()
+        for (e in logs) {
+            val f = dao.food(e.foodId!!) ?: continue
+            if (f.zero.isBlank() && !e.zero) continue
+            val c = colors.getOrPut(e.day) { colorOn(p, e.day) }
+            val zero = f.zero.contains(c) && e.choicesLabel.isEmpty()
+            val pts = if (zero) 0 else Points.smart(Nutr(e.kcal, e.protein, 0.0, e.sugar, 0.0, e.satFat))
+            if (zero != e.zero || pts != e.points) dao.updateLog(e.copy(zero = zero, points = pts))
+        }
+    }
+
+    /** Rules for [day]: week start, that day's budget (by that day's weight and color), weekly points. */
     suspend fun rule(day: Long): WeekRule {
         var p = profile()
         if (p.pendingWeekStartDay != null) {
-            // the week-start change applies once the current week (by the old start day) is over
             val oldWs = Days.weekStart(day, p.weekStartDay)
             if (dao.weekRule(oldWs) == null || day >= oldWs + 7) {
                 p = p.copy(weekStartDay = p.pendingWeekStartDay!!, pendingWeekStartDay = null)
@@ -54,16 +78,11 @@ class Repo(private val ctx: Context) {
             }
         }
         val ws = Days.weekStart(day, p.weekStartDay)
-        dao.weekRule(ws)?.let { return it }
-        if (p.pendingColor != null) {
-            p = p.copy(color = p.pendingColor!!, pendingColor = null)
-            dao.saveProfile(p)
-        }
-        val kg = trendWeight(p)
-        val b = Points.budget(p.male, age(p), p.heightCm, kg, p.color)
-        val r = WeekRule(ws, b.daily, b.weekly, p.color, kg)
-        dao.saveWeekRule(r)
-        return r
+        val kg = weightOn(p, day)
+        val color = colorOn(p, day)
+        val b = Points.budget(p.male, age(p), p.heightCm, kg, color)
+        if (dao.weekRule(ws) == null) dao.saveWeekRule(WeekRule(ws, b.daily, b.weekly, color, kg))
+        return WeekRule(ws, b.daily, b.weekly, color, kg)
     }
 
     fun isZero(food: Food?, color: String) = food != null && food.zero.contains(color)
@@ -191,7 +210,7 @@ class Repo(private val ctx: Context) {
 
     suspend fun addActivity(d: Long, type: String, minutes: Int, label: String) {
         val p = profile()
-        val kg = currentWeight(p)
+        val kg = weightOn(p, d)
         dao.insertActivity(
             Activity(
                 day = d, type = type, minutes = minutes, label = label.ifBlank { Points.activityName(type) },
@@ -206,6 +225,11 @@ class Repo(private val ctx: Context) {
     suspend fun saveWeight(d: Long, kg: Double, photo: String?) {
         val old = dao.weights().firstOrNull { it.day == d }
         dao.saveWeight(Weight(d, kg, photo ?: old?.photo))
+        val p = profile()
+        for (a in dao.activities(d, d + 3650)) {
+            val pts = Points.activityPoints(a.type, a.minutes, weightOn(p, a.day))
+            if (pts != a.points) { dao.deleteActivity(a); dao.insertActivity(a.copy(points = pts)) }
+        }
         changed()
     }
 
@@ -217,22 +241,22 @@ class Repo(private val ctx: Context) {
         val days = dao.dayStates(ws, ws + 6).associateBy { it.day }
         val acts = dao.activities(ws, ws + 6)
         val p = profile()
-        val kg = currentWeight(p)
         val used = mutableMapOf<Long, Int>()
         val documented = mutableSetOf<Long>()
+        val dailyByDay = mutableMapOf<Long, Int>()
+        val activity = mutableMapOf<Long, Int>()
         for (d in ws..ws + 6) {
+            val kg = weightOn(p, d)
+            dailyByDay[d] = Points.budget(p.male, age(p), p.heightCm, kg, colorOn(p, d)).daily
             val dl = logs.filter { it.day == d }
             val st = days[d]
             used[d] = if (dl.isEmpty() && st?.estimate != null) st.estimatePoints else dl.sumOf { it.points }
             if (dl.isNotEmpty() || st?.closed == true || st?.estimate != null) documented += d
-        }
-        val activity = mutableMapOf<Long, Int>()
-        for (d in ws..ws + 6) {
             val a = acts.filter { it.day == d }
-            val covered = a.sumOf { it.stepsCovered }
-            activity[d] = a.sumOf { it.points } + Points.stepPoints(days[d]?.steps ?: 0, covered, kg)
+            activity[d] = a.sumOf { Points.activityPoints(it.type, it.minutes, kg) } +
+                Points.stepPoints(st?.steps ?: 0, a.sumOf { it.stepsCovered }, kg)
         }
-        return WeekMath.compute(ws, day, r.dailyPoints, r.weeklyPoints, used, activity, documented)
+        return WeekMath.compute(ws, day, dailyByDay, r.weeklyPoints, used, activity, documented)
     }
 
     suspend fun documentedDays(): Set<Long> {
@@ -273,15 +297,24 @@ class Repo(private val ctx: Context) {
     suspend fun groupsWithChoices(foodId: Long): List<Pair<OptionGroup, List<OptionChoice>>> =
         dao.groups(foodId).map { it to dao.choices(it.id) }
 
-    /** Suggestions for a meal: same meal yesterday first, then frequent for this meal, then recent. */
-    suspend fun suggestions(day: Long, meal: Int): List<Food> {
-        val out = LinkedHashMap<Long, Food>()
-        for (e in dao.logsMeal(day - 1, meal)) e.foodId?.let { id -> dao.food(id)?.let { out[id] = it } }
-        for (u in dao.frequentForMeal(meal, day - 60, 12)) dao.food(u.foodId)?.let { out[it.id] = it }
-        for (e in dao.recentLogs(30)) e.foodId?.let { id -> if (!out.containsKey(id)) dao.food(id)?.let { out[id] = it } }
-        if (out.size < 8) for (f in dao.foods()) { if (out.size >= 24) break; out.putIfAbsent(f.id, f) }
-        return out.values.filter { !it.hidden }.take(24)
+    /** Foods ranked: most popular for this meal (or overall), then most recently logged, then the rest A-Z. */
+    data class Ranked(val popular: List<Food>, val recent: List<Food>, val rest: List<Food>) {
+        val all get() = popular + recent + rest
     }
+
+    suspend fun ranked(meal: Int?): Ranked {
+        val foods = dao.foods().associateBy { it.id }
+        val pop = (if (meal != null) dao.frequentForMeal(meal, 0, 12) else dao.frequent(0, 12))
+            .filter { it.cnt >= 2 }.mapNotNull { foods[it.foodId] }
+        val seen = pop.map { it.id }.toMutableSet()
+        val rec = dao.recentLogs(150).mapNotNull { it.foodId }.distinct()
+            .filter { seen.add(it) }.mapNotNull { foods[it] }.take(12)
+        rec.forEach { seen.add(it.id) }
+        val rest = foods.values.filter { it.id !in seen }.sortedBy { it.name }
+        return Ranked(pop, rec, rest)
+    }
+
+    suspend fun suggestions(day: Long, meal: Int): List<Food> = ranked(meal).all.take(24)
 
     /** Last way this food was logged (serving, qty, choices) – used as default. */
     suspend fun lastUse(foodId: Long): LogEntry? = dao.lastLogOf(foodId)
