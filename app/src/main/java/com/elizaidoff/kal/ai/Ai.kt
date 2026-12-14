@@ -1,0 +1,243 @@
+package com.elizaidoff.kal.ai
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+class AiException(msg: String, val quota: Boolean = false) : Exception(msg)
+
+/** Settings for AI providers, kept in private SharedPreferences on the phone only. */
+class AiSettings(ctx: Context) {
+    private val sp = ctx.getSharedPreferences("ai", Context.MODE_PRIVATE)
+    var geminiKey: String
+        get() = sp.getString("gk", "") ?: ""
+        set(v) = sp.edit().putString("gk", v.trim()).apply()
+    var geminiModel: String
+        get() = sp.getString("gm", "gemini-2.5-flash") ?: "gemini-2.5-flash"
+        set(v) = sp.edit().putString("gm", v.trim()).apply()
+    var openaiKey: String
+        get() = sp.getString("ok", "") ?: ""
+        set(v) = sp.edit().putString("ok", v.trim()).apply()
+    var openaiBase: String
+        get() = sp.getString("ob", "https://api.openai.com/v1") ?: "https://api.openai.com/v1"
+        set(v) = sp.edit().putString("ob", v.trim().trimEnd('/')).apply()
+    var openaiModel: String
+        get() = sp.getString("om", "gpt-4o-mini") ?: "gpt-4o-mini"
+        set(v) = sp.edit().putString("om", v.trim()).apply()
+    val any get() = geminiKey.isNotBlank() || openaiKey.isNotBlank()
+}
+
+data class AiNutr(
+    val name: String,
+    val kcal: Double, val protein: Double, val carbs: Double, val sugar: Double?, val fat: Double, val satFat: Double?
+)
+
+data class LabelResult(val per100: AiNutr, val sizes: List<Pair<String, Double>>, val icon: String)
+
+data class EstimateResult(
+    val name: String,
+    val amount: String,
+    val grams: Double,
+    val total: AiNutr,
+    val confidence: String,
+    val note: String,
+    val question: String?,
+    val sizes: List<Pair<String, Double>>,
+    val icon: String
+)
+
+object Ai {
+    private const val SYSTEM = """אתה מומחה תזונה שעובד בתוך אפליקציית מעקב נקודות בעברית למשתמש ישראלי חרדי.
+אתה מכיר היטב אוכל ישראלי, אוכל יהודי ואוכל שבת (חלה, צ'ולנט, קוגל, גפילטע, קידוש, סלטים), מוצרים ישראליים מהסופר (אסם, שטראוס, תנובה, עלית, אוסם ועוד), מנות של מסעדות, טייק אווי וקייטרינג כשר בישראל.
+אתה תמיד מחזיר JSON תקין בלבד, בלי טקסט נוסף, בדיוק במבנה שהתבקש. כל הערכים המספריים הם מספרים (לא מחרוזות). שמות בעברית.
+כשאין לך נתון מדויק, אתה נותן הערכה סבירה למנה טיפוסית ולא שואל שאלות, אלא אם בלי תשובה ההערכה תהיה חסרת משמעות (למשל לא ברור בכלל מה המאכל)."""
+
+    // ---------- public tasks
+
+    suspend fun readLabel(s: AiSettings, image: File, hint: String?): LabelResult {
+        val prompt = """בתמונה יש סימון תזונתי (ואולי גם האריזה). קרא את הערכים ל-100 גרם (או 100 מ"ל).
+אם רשום רק למנה, חשב ל-100 גרם. ${if (!hint.isNullOrBlank()) "שם המוצר לפי המשתמש: $hint." else ""}
+החזר JSON:
+{"name": "שם המוצר בעברית כפי שמופיע או כמו שאנשים קוראים לו",
+ "icon": "אימוג'י אחד שמתאים למוצר",
+ "per100": {"kcal": מספר, "protein": מספר, "carbs": מספר, "sugar": מספר או null, "fat": מספר, "satFat": מספר או null},
+ "sizes": [{"label": "שקית 55 גרם", "grams": 55}, ...]}
+ב-sizes רשום את גודל האריזה שבתמונה ואת הגדלים הנפוצים האחרים של אותו מוצר בישראל, וגם מנה טיפוסית אם רלוונטי. null רק אם השדה באמת לא מופיע."""
+        val j = ask(s, prompt, image)
+        return LabelResult(parseNutr(j.getJSONObject("per100"), j.optString("name", hint ?: "")), parseSizes(j), j.optString("icon", "🍽️"))
+    }
+
+    suspend fun estimate(s: AiSettings, text: String, image: File?, history: List<Pair<String, String>>): EstimateResult {
+        val hist = if (history.isEmpty()) "" else "היסטוריית השיחה:\n" + history.joinToString("\n") { (r, t) -> "$r: $t" } + "\n\n"
+        val prompt = """${hist}המשתמש מתאר מה הוא אכל: "$text"
+הערך את הערכים התזונתיים של כל מה שתואר (יחד, כמנה אחת), לפי הכמות שתוארה. אם הכמות לא צוינה, הנח מנה טיפוסית ורשום אותה.
+החזר JSON:
+{"name": "שם קצר למאכל לשמירה, למשל צ'ולנט ממוטיס",
+ "icon": "אימוג'י אחד שמתאים למאכל",
+ "amount": "תיאור הכמות, למשל חצי ליטר",
+ "grams": מספר (משקל משוער בגרמים של כל הכמות),
+ "total": {"kcal": מספר, "protein": מספר, "carbs": מספר, "sugar": מספר, "fat": מספר, "satFat": מספר},
+ "confidence": "גבוה" או "בינוני" או "נמוך",
+ "note": "משפט קצר על ההנחות",
+ "question": null או שאלה אחת קצרה רק אם בלי תשובה אי אפשר להעריך,
+ "sizes": [{"label": "מנה רגילה", "grams": מספר}, ...]}"""
+        val j = ask(s, prompt, image)
+        val total = parseNutr(j.getJSONObject("total"), j.optString("name", text))
+        val q = if (j.isNull("question")) null else j.optString("question").takeIf { it.isNotBlank() && it != "null" }
+        return EstimateResult(
+            name = j.optString("name", text), amount = j.optString("amount", ""), grams = j.optDouble("grams", 0.0),
+            total = total, confidence = j.optString("confidence", ""), note = j.optString("note", ""), question = q,
+            sizes = parseSizes(j), icon = j.optString("icon", "🍽️")
+        )
+    }
+
+    /** Pick up to 3 foods from the user's list that match a package photo. */
+    suspend fun matchPackage(s: AiSettings, image: File, foods: List<Pair<Long, String>>): List<Long> {
+        val list = foods.joinToString("\n") { "${it.first}: ${it.second}" }
+        val prompt = """בתמונה אריזה של מוצר מזון. הנה רשימת המוצרים השמורים של המשתמש (מזהה: שם):
+$list
+החזר JSON: {"ids": [עד 3 מזהים מהרשימה, מהמתאים ביותר], "guess": "מה לדעתך המוצר בתמונה"}
+אם אין התאמה, החזר ids ריק."""
+        val j = ask(s, prompt, image)
+        val a = j.optJSONArray("ids") ?: JSONArray()
+        return (0 until a.length()).mapNotNull { a.optLong(it).takeIf { id -> foods.any { f -> f.first == id } } }
+    }
+
+    // ---------- transport
+
+    private suspend fun ask(s: AiSettings, prompt: String, image: File?): JSONObject = withContext(Dispatchers.IO) {
+        val img = image?.let { encode(it) }
+        var last: Exception? = null
+        var quota = false
+        if (s.geminiKey.isNotBlank()) {
+            try { return@withContext parseJson(gemini(s, prompt, img)) } catch (e: AiException) { last = e; quota = quota || e.quota } catch (e: Exception) { last = e }
+        }
+        if (s.openaiKey.isNotBlank()) {
+            try { return@withContext parseJson(openai(s, prompt, img)) } catch (e: AiException) { last = e; quota = quota || e.quota } catch (e: Exception) { last = e }
+        }
+        if (!s.any) throw AiException("לא הוגדר מפתח AI. אפשר להוסיף בהגדרות.")
+        throw AiException(last?.message ?: "שגיאה בחיבור ל-AI", quota)
+    }
+
+    private fun gemini(s: AiSettings, prompt: String, img: String?): String {
+        val parts = JSONArray().put(JSONObject().put("text", prompt))
+        if (img != null) parts.put(JSONObject().put("inline_data", JSONObject().put("mime_type", "image/jpeg").put("data", img)))
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+            .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("temperature", 0.2))
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/${s.geminiModel}:generateContent"
+        val resp = post(url, body.toString(), mapOf("x-goog-api-key" to s.geminiKey))
+        val j = JSONObject(resp)
+        val c = j.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            ?: throw AiException("תשובה ריקה מ-Gemini")
+        val sb = StringBuilder()
+        for (i in 0 until c.length()) sb.append(c.optJSONObject(i)?.optString("text") ?: "")
+        return sb.toString()
+    }
+
+    private fun openai(s: AiSettings, prompt: String, img: String?): String {
+        val content = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
+        if (img != null) content.put(
+            JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$img"))
+        )
+        val body = JSONObject()
+            .put("model", s.openaiModel)
+            .put("temperature", 0.2)
+            .put("response_format", JSONObject().put("type", "json_object"))
+            .put(
+                "messages", JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", SYSTEM))
+                    .put(JSONObject().put("role", "user").put("content", content))
+            )
+        val resp = post("${s.openaiBase}/chat/completions", body.toString(), mapOf("Authorization" to "Bearer ${s.openaiKey}"))
+        return JSONObject(resp).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+    }
+
+    private fun post(url: String, body: String, headers: Map<String, String>): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.connectTimeout = 20000
+        c.readTimeout = 90000
+        c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+        c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+        val code = c.responseCode
+        val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code == 429) throw AiException("נגמרה המכסה של ה-AI להיום", quota = true)
+        if (code !in 200..299) throw AiException("שגיאת AI ($code): " + text.take(200))
+        return text
+    }
+
+    private fun parseJson(t: String): JSONObject {
+        val s = t.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val start = s.indexOf('{'); val end = s.lastIndexOf('}')
+        if (start < 0 || end <= start) throw AiException("לא התקבלה תשובה תקינה")
+        return JSONObject(s.substring(start, end + 1))
+    }
+
+    private fun num(o: JSONObject, k: String): Double? =
+        if (!o.has(k) || o.isNull(k)) null else o.optDouble(k).takeIf { !it.isNaN() }
+
+    private fun parseNutr(o: JSONObject, name: String) = AiNutr(
+        name = name,
+        kcal = num(o, "kcal") ?: 0.0, protein = num(o, "protein") ?: 0.0, carbs = num(o, "carbs") ?: 0.0,
+        sugar = num(o, "sugar"), fat = num(o, "fat") ?: 0.0, satFat = num(o, "satFat")
+    )
+
+    private fun parseSizes(j: JSONObject): List<Pair<String, Double>> {
+        val a = j.optJSONArray("sizes") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            val g = o.optDouble("grams", 0.0)
+            val l = o.optString("label", "")
+            if (g > 0 && l.isNotBlank()) l to g else null
+        }.distinctBy { it.first }.take(6)
+    }
+
+    /** Downscale to max 1280 px, JPEG 85, base64. */
+    private fun encode(f: File): String {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.absolutePath, opts)
+        var sample = 1
+        while (maxOf(opts.outWidth, opts.outHeight) / sample > 2560) sample *= 2
+        val bmp = BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: throw AiException("לא הצלחתי לקרוא את התמונה")
+        val scale = 1280.0 / maxOf(bmp.width, bmp.height)
+        val b = if (scale < 1) Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
+        val out = ByteArrayOutputStream()
+        b.compress(Bitmap.CompressFormat.JPEG, 85, out)
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+}
+
+/** Open Food Facts lookup by barcode (free, no key). */
+object OpenFoodFacts {
+    suspend fun lookup(code: String): Pair<String, AiNutr>? = withContext(Dispatchers.IO) {
+        try {
+            val c = URL("https://world.openfoodfacts.org/api/v2/product/$code.json?fields=product_name,product_name_he,nutriments,quantity")
+                .openConnection() as HttpURLConnection
+            c.connectTimeout = 10000; c.readTimeout = 15000
+            c.setRequestProperty("User-Agent", "Kal-personal-app/1.0")
+            if (c.responseCode != 200) return@withContext null
+            val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            if (j.optInt("status") != 1) return@withContext null
+            val p = j.getJSONObject("product")
+            val n = p.optJSONObject("nutriments") ?: return@withContext null
+            fun v(k: String): Double? = if (n.has(k)) n.optDouble(k).takeIf { !it.isNaN() } else null
+            val kcal = v("energy-kcal_100g") ?: return@withContext null
+            val name = p.optString("product_name_he").ifBlank { p.optString("product_name") }.ifBlank { "מוצר $code" }
+            name to AiNutr(name, kcal, v("proteins_100g") ?: 0.0, v("carbohydrates_100g") ?: 0.0, v("sugars_100g"), v("fat_100g") ?: 0.0, v("saturated-fat_100g"))
+        } catch (e: Exception) { null }
+    }
+}
