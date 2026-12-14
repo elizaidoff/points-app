@@ -48,7 +48,7 @@ object Points {
     private const val ACTIVITY_SHARE = 0.9
     /** net kcal per step ≈ 0.00036 × body weight, i.e. ~0.035 at 96 kg */
     fun stepPoints(steps: Int, coveredByActivities: Int, kg: Double): Int {
-        val extra = max(0, steps - coveredByActivities - 3000)
+        val extra = max(0, steps - coveredByActivities)
         return ceil(extra * 0.00036 * kg / 33.0 * ACTIVITY_SHARE - 1e-9).toInt()
     }
 
