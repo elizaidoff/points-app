@@ -3,6 +3,7 @@ package com.elizaidoff.kal.logic
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -43,11 +44,12 @@ object Points {
         return Budget(daily, 35)
     }
 
-    // ---- activity (conservative)
+    // ---- activity: conservative but not extreme — 60% of the estimated net calories, rounded up
+    private const val ACTIVITY_SHARE = 0.6
     /** net kcal per step ≈ 0.00036 × body weight, i.e. ~0.035 at 96 kg */
     fun stepPoints(steps: Int, coveredByActivities: Int, kg: Double): Int {
         val extra = max(0, steps - coveredByActivities - 3000)
-        return (extra * 0.00036 * kg / 33.0).roundToInt()
+        return ceil(extra * 0.00036 * kg / 33.0 * ACTIVITY_SHARE - 1e-9).toInt()
     }
 
     fun met(type: String) = when (type) {
@@ -57,7 +59,7 @@ object Points {
     fun stepsPerMinute(type: String) = when (type) { "WALK" -> 100; "BRISK" -> 115; else -> 0 }
 
     fun activityPoints(type: String, minutes: Int, kg: Double): Int =
-        ((met(type) - 1.0) * kg * minutes / 60.0 / 33.0).roundToInt()
+        ceil((met(type) - 1.0) * kg * minutes / 60.0 / 33.0 * ACTIVITY_SHARE - 1e-9).toInt().coerceAtLeast(0)
 
     fun activityName(type: String) = when (type) {
         "WALK" -> "הליכה"; "BRISK" -> "הליכה מהירה"; "LIGHT" -> "פעילות קלה"; "MODERATE" -> "פעילות בינונית"; "HARD" -> "פעילות מאומצת"; else -> type
