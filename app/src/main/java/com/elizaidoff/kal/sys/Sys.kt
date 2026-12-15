@@ -125,7 +125,7 @@ object Backup {
     suspend fun toJson(ctx: Context): String {
         val d = KalDb.get(ctx).dao()
         val o = JSONObject()
-        o.put("v", 1)
+        o.put("v", 2)
         d.profile()?.let { p ->
             o.put("profile", JSONObject().put("name", p.name).put("male", p.male).put("birthYear", p.birthYear)
                 .put("heightCm", p.heightCm).put("startWeightKg", p.startWeightKg).put("goalWeightKg", p.goalWeightKg)
@@ -136,7 +136,8 @@ object Backup {
         o.put("foods", arr(d.allFoods()) { f -> JSONObject().put("id", f.id).put("name", f.name).put("barcode", f.barcode ?: JSONObject.NULL)
             .put("kcal", f.kcal).put("protein", f.protein).put("carbs", f.carbs).put("sugar", f.sugar ?: JSONObject.NULL)
             .put("fat", f.fat).put("satFat", f.satFat ?: JSONObject.NULL).put("zero", f.zero).put("source", f.source)
-            .put("approx", f.approx).put("hidden", f.hidden).put("icon", f.icon) })
+            .put("approx", f.approx).put("hidden", f.hidden).put("icon", f.icon)
+            .put("fiber", f.fiber ?: JSONObject.NULL).put("addedSugar", f.addedSugar ?: JSONObject.NULL) })
         o.put("servings", arr(d.allServings()) { s -> JSONObject().put("id", s.id).put("foodId", s.foodId).put("label", s.label).put("grams", s.grams).put("sort", s.sort) })
         o.put("groups", arr(d.allGroups()) { g -> JSONObject().put("id", g.id).put("foodId", g.foodId).put("name", g.name).put("sort", g.sort) })
         o.put("choices", arr(d.allChoices()) { c -> JSONObject().put("id", c.id).put("groupId", c.groupId).put("label", c.label).put("kcal", c.kcal)
@@ -144,7 +145,8 @@ object Backup {
         o.put("logs", arr(d.allLogs()) { e -> JSONObject().put("id", e.id).put("day", e.day).put("meal", e.meal).put("foodId", e.foodId ?: JSONObject.NULL)
             .put("name", e.name).put("amountLabel", e.amountLabel).put("grams", e.grams).put("servingId", e.servingId).put("qty", e.qty)
             .put("choiceIds", e.choiceIds).put("choicesLabel", e.choicesLabel).put("kcal", e.kcal).put("protein", e.protein)
-            .put("sugar", e.sugar).put("satFat", e.satFat).put("points", e.points).put("zero", e.zero).put("approx", e.approx).put("createdAt", e.createdAt) })
+            .put("sugar", e.sugar).put("satFat", e.satFat).put("points", e.points).put("zero", e.zero).put("approx", e.approx).put("createdAt", e.createdAt)
+            .put("fiber", e.fiber ?: JSONObject.NULL).put("addedSugar", e.addedSugar ?: JSONObject.NULL).put("raw", e.raw ?: JSONObject.NULL) })
         o.put("days", arr(d.allDays()) { s -> JSONObject().put("day", s.day).put("closed", s.closed).put("estimate", s.estimate ?: JSONObject.NULL)
             .put("estimatePoints", s.estimatePoints).put("holiday", s.holiday).put("steps", s.steps) })
         o.put("activities", arr(d.allActivities()) { a -> JSONObject().put("id", a.id).put("day", a.day).put("type", a.type).put("minutes", a.minutes)
@@ -181,7 +183,7 @@ object Backup {
             profile,
             list(o.optJSONArray("foods")) { Food(it.getLong("id"), it.getString("name"), if (it.isNull("barcode")) null else it.getString("barcode"),
                 it.getDouble("kcal"), it.getDouble("protein"), it.getDouble("carbs"), it.dn("sugar"), it.getDouble("fat"), it.dn("satFat"),
-                it.optString("zero"), it.optString("source", "MANUAL"), it.optBoolean("approx"), null, it.optBoolean("hidden")).copy(icon = it.optString("icon")) },
+                it.optString("zero"), it.optString("source", "MANUAL"), it.optBoolean("approx"), null, it.optBoolean("hidden")).copy(icon = it.optString("icon"), fiber = it.dn("fiber"), addedSugar = it.dn("addedSugar")) },
             list(o.optJSONArray("servings")) { Serving(it.getLong("id"), it.getLong("foodId"), it.getString("label"), it.getDouble("grams"), it.optInt("sort")) },
             list(o.optJSONArray("groups")) { OptionGroup(it.getLong("id"), it.getLong("foodId"), it.getString("name"), it.optInt("sort")) },
             list(o.optJSONArray("choices")) { OptionChoice(it.getLong("id"), it.getLong("groupId"), it.getString("label"), it.getDouble("kcal"),
@@ -189,7 +191,8 @@ object Backup {
             list(o.optJSONArray("logs")) { LogEntry(it.getLong("id"), it.getLong("day"), it.getInt("meal"), it.ln("foodId"), it.getString("name"),
                 it.getString("amountLabel"), it.getDouble("grams"), it.optLong("servingId", -1), it.optDouble("qty", 1.0), it.optString("choiceIds"),
                 it.optString("choicesLabel"), it.getDouble("kcal"), it.getDouble("protein"), it.getDouble("sugar"), it.getDouble("satFat"),
-                it.getInt("points"), it.optBoolean("zero"), it.optBoolean("approx"), it.optLong("createdAt")) },
+                it.getInt("points"), it.optBoolean("zero"), it.optBoolean("approx"), it.optLong("createdAt"),
+                it.dn("fiber"), it.dn("addedSugar"), it.dn("raw")) },
             list(o.optJSONArray("days")) { DayState(it.getLong("day"), it.optBoolean("closed"), if (it.isNull("estimate")) null else it.getString("estimate"),
                 it.optInt("estimatePoints"), it.optBoolean("holiday"), it.optInt("steps")) },
             list(o.optJSONArray("activities")) { Activity(it.getLong("id"), it.getLong("day"), it.getString("type"), it.getInt("minutes"),
@@ -349,7 +352,7 @@ class QuickLogReceiver : BroadcastReceiver() {
                 else {
                     val f = repo.dao.food(foodId)
                     if (f != null) {
-                        val s = repo.dao.servings(f.id).firstOrNull()
+                        val s = repo.sizes(f).getOrNull(1)
                         repo.logFood(today, meal, f, s, 1.0, s?.grams ?: 100.0, emptyList())
                     }
                 }

@@ -11,18 +11,25 @@ import kotlin.math.roundToInt
 /** Nutrients of one logged amount (not per 100 g). */
 data class Nutr(
     val kcal: Double = 0.0, val protein: Double = 0.0, val carbs: Double = 0.0,
-    val sugar: Double = 0.0, val fat: Double = 0.0, val satFat: Double = 0.0
+    val sugar: Double = 0.0, val fat: Double = 0.0, val satFat: Double = 0.0,
+    val fiber: Double = 0.0, val added: Double = sugar
 ) {
-    operator fun plus(o: Nutr) = Nutr(kcal + o.kcal, protein + o.protein, carbs + o.carbs, sugar + o.sugar, fat + o.fat, satFat + o.satFat)
-    fun times(k: Double) = Nutr(kcal * k, protein * k, carbs * k, sugar * k, fat * k, satFat * k)
+    operator fun plus(o: Nutr) = Nutr(kcal + o.kcal, protein + o.protein, carbs + o.carbs, sugar + o.sugar, fat + o.fat, satFat + o.satFat, fiber + o.fiber, added + o.added)
+    fun times(k: Double) = Nutr(kcal * k, protein * k, carbs * k, sugar * k, fat * k, satFat * k, fiber * k, added * k)
 }
 
 object Points {
-    /** SmartPoints, always rounded down (never up), never below 0. */
-    fun smart(n: Nutr): Int {
-        val raw = 0.0305 * n.kcal + 0.275 * n.satFat + 0.12 * n.sugar - 0.098 * n.protein
-        return max(0, floor(raw + 1e-9).toInt())
-    }
+    /**
+     * Current WW Points formula as reverse-engineered by the community (calories, saturated fat,
+     * added sugar raise; protein and fiber lower). Exact value, never below 0.
+     */
+    fun raw(n: Nutr): Double =
+        max(0.0, 0.03034 * n.kcal + 0.36869 * n.satFat + 0.18540 * n.added - 0.07317 * n.protein - 0.11087 * n.fiber)
+
+    /** Round to nearest, but the line is at .75: 2.74 -> 2, 2.75 -> 3. */
+    fun round75(x: Double): Int = max(0, floor(x + 0.25 + 1e-9).toInt())
+
+    fun smart(n: Nutr): Int = round75(raw(n))
 
     fun colorName(c: String) = when (c) { "B" -> "כחול"; "P" -> "סגול"; else -> "ירוק" }
     fun colorFloor(c: String) = when (c) { "B" -> 23; "P" -> 16; else -> 30 }

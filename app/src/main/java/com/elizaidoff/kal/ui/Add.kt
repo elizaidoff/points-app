@@ -127,7 +127,7 @@ fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int, action: String? = null
     fun quickLog(f: Food) = scope.launch {
         val last = repo.lastUse(f.id)
         if (last != null) repo.relog(last, day, meal) else {
-            val s = repo.dao.servings(f.id).firstOrNull()
+            val s = repo.sizes(f).getOrNull(1)
             if (repo.dao.groups(f.id).isNotEmpty()) { nav.go(Scr.Log(f.id, day, meal)); return@launch }
             repo.logFood(day, meal, f, s, 1.0, s?.grams ?: 100.0, emptyList())
         }
@@ -146,7 +146,7 @@ fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int, action: String? = null
             val p = r.per100
             nav.go(Scr.Edit(null, day, meal, Prefill(
                 name = p.name, barcode = barcode, kcal = p.kcal, protein = p.protein, carbs = p.carbs, sugar = p.sugar,
-                fat = p.fat, satFat = p.satFat, sizes = r.sizes, source = "LABEL", icon = r.icon,
+                fat = p.fat, satFat = p.satFat, fiber = p.fiber, addedSugar = p.addedSugar, sizes = r.sizes, source = "LABEL", icon = r.icon,
                 note = "נקרא מהתווית. בדוק ואשר."
             )))
         } catch (e: AiException) {
@@ -190,7 +190,7 @@ fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int, action: String? = null
                         val n = off.second
                         nav.go(Scr.Edit(null, day, meal, Prefill(
                             name = off.first, barcode = code, kcal = n.kcal, protein = n.protein, carbs = n.carbs, sugar = n.sugar,
-                            fat = n.fat, satFat = n.satFat, source = "OFF", note = "נמצא במאגר החופשי. כדאי לבדוק מול התווית."
+                            fat = n.fat, satFat = n.satFat, fiber = n.fiber, addedSugar = n.addedSugar, source = "OFF", note = "נמצא במאגר החופשי. כדאי לבדוק מול התווית."
                         )))
                     } else {
                         toast(ctx, "מוצר חדש. צלם את הסימון התזונתי.")
@@ -277,8 +277,8 @@ fun FoodRowAuto(repo: Repo, f: Food, day: Long, onOpen: () -> Unit, onQuick: () 
     val pts by androidx.compose.runtime.produceState<Pair<Int, String>?>(null, f.id, t) {
         val last = repo.lastUse(f.id)
         value = if (last != null) last.points to last.amountLabel else {
-            val sv = repo.dao.servings(f.id).firstOrNull()
-            repo.pointsFor(f, sv?.grams ?: 100.0, emptyList(), day).second to (sv?.let { "1 " + it.label } ?: "100 גרם")
+            val mid = com.elizaidoff.kal.logic.Sizes.derive(repo.dao.servings(f.id).map { it.grams })[1]
+            repo.pointsFor(f, mid, emptyList(), day).second to ("מנה בינונית · " + mid.roundToInt() + " " + com.elizaidoff.kal.logic.Sizes.unit(f.name))
         }
     }
     FoodRow(f, pts, onOpen, onQuick)
@@ -308,70 +308,76 @@ fun FoodRow(f: Food, pts: Pair<Int, String>?, onOpen: () -> Unit, onQuick: () ->
 // ============================ LOG (amount, size, options) ============================
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LogScreen(repo: Repo, nav: Nav, foodId: Long, day: Long, meal: Int) {
+fun LogScreen(repo: Repo, nav: Nav, foodId: Long, day: Long, meal: Int, entryId: Long? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var food by remember { mutableStateOf<Food?>(null) }
-    var servings by remember { mutableStateOf<List<Serving>>(emptyList()) }
+    var sizes by remember { mutableStateOf<List<Serving>>(emptyList()) }
     var groups by remember { mutableStateOf<List<Pair<OptionGroup, List<OptionChoice>>>>(emptyList()) }
     var serving by remember { mutableStateOf<Serving?>(null) }
-    var grams by remember { mutableStateOf("100") }
+    var grams by remember { mutableStateOf("") }
     var qty by remember { mutableStateOf(1.0) }
     val chosen = remember { mutableStateListOf<Long>() }
-    var approx by remember { mutableStateOf<String?>(null) }
     var color by remember { mutableStateOf("G") }
     var mealSel by remember { mutableStateOf(meal) }
+    var editing by remember { mutableStateOf<com.elizaidoff.kal.data.LogEntry?>(null) }
 
-    LaunchedEffect(foodId) {
+    LaunchedEffect(foodId, entryId) {
         val f = repo.dao.food(foodId) ?: return@LaunchedEffect
         food = f
-        servings = repo.dao.servings(f.id)
+        val sz = repo.sizes(f)
+        sizes = sz
         groups = repo.groupsWithChoices(f.id)
         color = repo.rule(day).color
-        val last = repo.lastUse(f.id)
-        serving = servings.firstOrNull { it.id == last?.servingId } ?: if (last != null && last.servingId == -1L) null else servings.firstOrNull()
-        if (last != null) {
-            qty = last.qty
-            if (last.servingId == -1L) grams = last.grams.roundToInt().toString()
-            val ids = last.choiceIds.split(",").mapNotNull { it.toLongOrNull() }
-            chosen.clear(); chosen.addAll(ids)
-        }
+        val src = entryId?.let { id -> repo.dao.logs(day).firstOrNull { it.id == id } } ?: repo.lastUse(f.id)
+        if (entryId != null) editing = src
+        if (src != null) {
+            qty = src.qty
+            serving = sz.firstOrNull { it.id == src.servingId }
+            if (serving == null) {
+                // amount by grams, or an old size that no longer exists: show it as grams
+                grams = (src.grams / maxOf(src.qty, 0.0001)).roundToInt().toString()
+                if (src.servingId != -1L) qty = 1.0.also { grams = src.grams.roundToInt().toString() }
+            }
+            chosen.clear(); chosen.addAll(src.choiceIds.split(",").mapNotNull { it.toLongOrNull() })
+            if (entryId != null) mealSel = src.meal
+        } else serving = sz.getOrNull(1)
         for ((_, cs) in groups) if (cs.none { it.id in chosen } && cs.isNotEmpty()) chosen.add(cs.first().id)
     }
     val f = food ?: return
-    val approxK = when (approx) { "קטן" -> 0.7; "גדול" -> 1.4; else -> 1.0 }
-    val g = (serving?.let { it.grams * qty } ?: (num(grams) ?: 0.0)) * approxK
+    val unit = com.elizaidoff.kal.logic.Sizes.unit(f.name)
+    val g = (serving?.grams ?: (num(grams) ?: 0.0)) * qty
     val choices = groups.flatMap { it.second }.filter { it.id in chosen }
     val n = repo.nutrients(f, g, choices)
     val zero = repo.isZero(f, color) && choices.all { it.kcal <= 0.0 }
     val p = if (zero) 0 else Points.smart(n)
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        TopBar(f.name, nav) { TextButton(onClick = { nav.go(Scr.Edit(f.id, null, null)) }) { Text("עריכה") } }
+        TopBar(if (editing != null) "עריכה" else f.name, nav) { TextButton(onClick = { nav.go(Scr.Edit(f.id, null, null)) }) { Text("פרטי מאכל") } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FoodIcon(f, 64); HGap(14)
                 Column(Modifier.weight(1f)) {
+                    Text(f.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Text(if (zero) "0" else p.toString(), fontSize = 48.sp, fontWeight = FontWeight.Black, color = Teal)
-                    Sub(if (zero) "ZeroPoint בצבע ${Points.colorName(color)}" else "נקודות · ${n.kcal.roundToInt()} קלוריות · ${n.protein.roundToInt()} ג' חלבון")
-                    if (f.approx || f.satFat == null || f.sugar == null) Sub("~ ערכים משוערים")
+                    Sub(if (zero) "ZeroPoint בצבע ${Points.colorName(color)}" else "נקודות · ${n.kcal.roundToInt()} קלוריות · ${n.protein.roundToInt()} ג' חלבון · ${fmt1(n.fiber)} ג' סיבים")
+                    if (f.approx || f.satFat == null || f.fiber == null || f.addedSugar == null) Sub("~ חלק מהערכים משוערים")
                 }
             }
             Gap(16)
-            Title("כמה?")
+            Title("גודל")
             FlowRow {
-                for (s in servings) Chip(s.label + " (" + s.grams.roundToInt() + " ג')", serving?.id == s.id) { serving = s }
-                Chip("גרמים", serving == null) { serving = null }
+                for (s in sizes) Chip(s.label + " · " + s.grams.roundToInt() + " " + unit, serving?.id == s.id) { serving = s; grams = "" }
             }
             Gap(6)
-            if (serving != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { qty = maxOf(0.5, qty - 0.5) }) { Text("−") }
-                Text(Repo.fmtQty(qty), Modifier.width(64.dp), fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                OutlinedButton(onClick = { qty += 0.5 }) { Text("+") }
-            } else NumField("גרמים", grams, { grams = it })
+            NumField("או כמות אחרת ($unit)", grams, { grams = it; if (it.isNotBlank()) serving = null }, Modifier.fillMaxWidth())
             Gap(10)
-            Sub("בערך? (כשאין כוח לדייק)")
-            Row { for (a in listOf("קטן", "בינוני", "גדול")) Chip(a, approx == a) { approx = if (approx == a) null else a } }
+            Sub("כמה")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { qty = maxOf(0.5, qty - 0.5) }) { Text("−") }
+                Text("× " + Repo.fmtQty(qty), Modifier.width(80.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                OutlinedButton(onClick = { qty += 0.5 }) { Text("+") }
+            }
             for ((grp, cs) in groups) {
                 Gap(10); Title(grp.name)
                 FlowRow {
@@ -384,16 +390,30 @@ fun LogScreen(repo: Repo, nav: Nav, foodId: Long, day: Long, meal: Int) {
             Sub("ארוחה")
             Row { for (m in 0..3) Chip(Repo.mealName(m), mealSel == m) { mealSel = m } }
         }
-        Button(
-            onClick = {
-                scope.launch {
-                    repo.logFood(day, mealSel, f, serving, qty, g, choices, if (approx != null) "בערך " + approx else null)
-                    toast(ctx, "נרשם: ${f.name} · $p")
-                    nav.home()
-                }
-            },
-            modifier = Modifier.fillMaxWidth().padding(16.dp)
-        ) { Text("תעד · $p נקודות", fontSize = 17.sp) }
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            val ed = editing
+            if (ed != null) {
+                OutlinedButton(onClick = { scope.launch { repo.deleteLog(ed); toast(ctx, "נמחק"); nav.back() } }) { Text("מחק") }
+                HGap()
+            }
+            Button(
+                enabled = g > 0,
+                onClick = {
+                    scope.launch {
+                        if (ed != null) {
+                            repo.updateEntry(ed, f, serving, qty, g, choices, mealSel)
+                            toast(ctx, "עודכן")
+                            nav.back()
+                        } else {
+                            repo.logFood(day, mealSel, f, serving, qty, g, choices)
+                            toast(ctx, "נרשם: ${f.name}")
+                            nav.home()
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            ) { Text((if (ed != null) "שמור שינויים · " else "תעד · ") + "$p נקודות", fontSize = 17.sp) }
+        }
     }
 }
 
@@ -414,6 +434,8 @@ fun EditFoodScreen(repo: Repo, nav: Nav, s: Scr.Edit) {
     var sugar by remember { mutableStateOf(s.prefill?.sugar?.let { fmt1(it) } ?: "") }
     var fat by remember { mutableStateOf(s.prefill?.fat?.let { fmt1(it) } ?: "") }
     var sat by remember { mutableStateOf(s.prefill?.satFat?.let { fmt1(it) } ?: "") }
+    var fib by remember { mutableStateOf(s.prefill?.fiber?.let { fmt1(it) } ?: "") }
+    var added by remember { mutableStateOf(s.prefill?.addedSugar?.let { fmt1(it) } ?: "") }
     var zero by remember { mutableStateOf("") }
     var photo by remember { mutableStateOf<String?>(null) }
     val sizes = remember { mutableStateListOf<Pair<String, String>>().also { l -> s.prefill?.sizes?.forEach { l.add(it.first to fmt1(it.second)) } } }
@@ -428,6 +450,7 @@ fun EditFoodScreen(repo: Repo, nav: Nav, s: Scr.Edit) {
         name = f.name; barcode = f.barcode ?: ""; icon = f.icon
         kcal = fmt1(f.kcal); prot = fmt1(f.protein); carb = fmt1(f.carbs); fat = fmt1(f.fat)
         sugar = f.sugar?.let { fmt1(it) } ?: ""; sat = f.satFat?.let { fmt1(it) } ?: ""
+        fib = f.fiber?.let { fmt1(it) } ?: ""; added = f.addedSugar?.let { fmt1(it) } ?: ""
         zero = f.zero; photo = f.packagePhoto
         sizes.clear(); repo.dao.servings(id).forEach { sizes.add(it.label to fmt1(it.grams)) }
     }
@@ -447,6 +470,7 @@ fun EditFoodScreen(repo: Repo, nav: Nav, s: Scr.Edit) {
                 if (icon.isBlank()) icon = r.icon
                 kcal = fmt1(p.kcal); prot = fmt1(p.protein); carb = fmt1(p.carbs); fat = fmt1(p.fat)
                 sugar = p.sugar?.let { fmt1(it) } ?: ""; sat = p.satFat?.let { fmt1(it) } ?: ""
+                fib = p.fiber?.let { fmt1(it) } ?: ""; added = p.addedSugar?.let { fmt1(it) } ?: ""
                 if (sizes.isEmpty()) r.sizes.forEach { sizes.add(it.first to fmt1(it.second)) }
                 note = "נקרא מהתווית. בדוק ואשר."
             } catch (e: AiException) { toast(ctx, e.message ?: "שגיאה") } finally { busy = false }
@@ -482,6 +506,8 @@ fun EditFoodScreen(repo: Repo, nav: Nav, s: Scr.Edit) {
             Row { NumField("קלוריות", kcal, { kcal = it }, Modifier.weight(1f)); HGap(); NumField("חלבון", prot, { prot = it }, Modifier.weight(1f)) }
             Row { NumField("פחמימות", carb, { carb = it }, Modifier.weight(1f)); HGap(); NumField("סוכרים", sugar, { sugar = it }, Modifier.weight(1f), isError = missingSugar) }
             Row { NumField("שומן", fat, { fat = it }, Modifier.weight(1f)); HGap(); NumField("שומן רווי", sat, { sat = it }, Modifier.weight(1f), isError = missingSat) }
+            Row { NumField("סיבים", fib, { fib = it }, Modifier.weight(1f)); HGap(); NumField("סוכר מוסף", added, { added = it }, Modifier.weight(1f)) }
+            Sub("סוכר מוסף: סוכר שהוסיפו (לא מפרי ולא מחלב). אם ריק, כל הסוכר נחשב מוסף.")
             if (missingSat || missingSugar) Text("שדה ריק לא נחשב כאפס. עד שתמלא, האפליקציה מעריכה אותו בזהירות.", fontSize = 12.sp, color = Warm)
             Gap(12)
             Title("גדלים")
@@ -517,6 +543,7 @@ fun EditFoodScreen(repo: Repo, nav: Nav, s: Scr.Edit) {
                         name = name.trim(), barcode = barcode.ifBlank { null }, icon = icon,
                         kcal = num(kcal) ?: 0.0, protein = num(prot) ?: 0.0, carbs = num(carb) ?: 0.0,
                         sugar = num(sugar), fat = num(fat) ?: 0.0, satFat = num(sat), zero = zero, packagePhoto = photo,
+                        fiber = num(fib), addedSugar = num(added),
                         approx = base.approx && orig != null && source == "BASE"
                     )
                     val id = repo.saveFood(food, sizes.mapNotNull { (l, gr) -> num(gr)?.let { l to it } })
@@ -623,36 +650,58 @@ private fun EstimateCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, mea
     val scope = rememberCoroutineScope()
     var color by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(day) { color = repo.rule(day).color }
+    // grams per component, editable before logging
+    val gramsEdit = remember(r) { mutableStateListOf(*r.items.map { (if (it.grams > 0) it.grams else 100.0).roundToInt().toString() }.toTypedArray()) }
     val c = color ?: return
-    fun nutrOf(i: com.elizaidoff.kal.ai.AiItem) = Nutr(i.nutr.kcal, i.nutr.protein, i.nutr.carbs, i.nutr.sugar ?: i.nutr.carbs * 0.3, i.nutr.fat, i.nutr.satFat ?: i.nutr.fat * 0.4)
-    val rows = r.items.map { i -> val z = i.zeroColors.contains(c); Triple(i, z, if (z) 0 else Points.smart(nutrOf(i))) }
+    fun baseG(i: com.elizaidoff.kal.ai.AiItem) = if (i.grams > 0) i.grams else 100.0
+    /** nutrients of the AI portion */
+    fun nutrOf(i: com.elizaidoff.kal.ai.AiItem) = Nutr(
+        i.nutr.kcal, i.nutr.protein, i.nutr.carbs, i.nutr.sugar ?: (i.nutr.carbs * 0.3), i.nutr.fat, i.nutr.satFat ?: (i.nutr.fat * 0.4),
+        i.nutr.fiber ?: 0.0, i.nutr.addedSugar ?: (i.nutr.sugar ?: (i.nutr.carbs * 0.3))
+    )
+    val rows = r.items.mapIndexed { idx, i ->
+        val g = num(gramsEdit.getOrNull(idx) ?: "") ?: baseG(i)
+        val n = nutrOf(i).times(g / baseG(i))
+        val z = i.zeroColors.contains(c)
+        Triple(i, z, if (z) 0 else Points.smart(n))
+    }
     val total = rows.sumOf { it.third }
     var done by remember { mutableStateOf(false) }
     Gap(8)
     Column(Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp)) {
         Text(r.icon + " " + r.name, fontWeight = FontWeight.Bold)
-        for ((i, z, p) in rows) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text(i.icon + " " + i.name, fontSize = 14.sp); Sub(i.amount + if (z) " · ZeroPoint" else "") }
-            PointsBadge(p, z)
+        rows.forEachIndexed { idx, (i, z, p) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text(i.icon + " " + i.name, fontSize = 14.sp); Sub(i.amount + if (z) " · ZeroPoint" else "") }
+                OutlinedTextField(
+                    gramsEdit[idx], { v -> gramsEdit[idx] = v.filter { ch -> ch.isDigit() || ch == '.' } },
+                    Modifier.width(84.dp), singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                    suffix = { Text(if (com.elizaidoff.kal.logic.Sizes.unit(i.name) == "גרם") "ג׳" else "מ״ל", fontSize = 11.sp) },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
+                )
+                HGap(6)
+                PointsBadge(p, z)
+            }
         }
         Text("$total נקודות", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Teal)
-        Sub("ביטחון " + r.confidence)
+        Sub("ביטחון " + r.confidence + " · אפשר לשנות גרמים לפני שמתעדים")
         if (!done && rows.isNotEmpty()) Row {
             Button(onClick = {
                 scope.launch {
                     val all = repo.dao.foods()
-                    for ((i, _, _) in rows) {
-                        val g = if (i.grams > 0) i.grams else 100.0
-                        val k = 100.0 / g
+                    rows.forEachIndexed { idx, (i, _, _) ->
+                        val g0 = baseG(i)
+                        val g = num(gramsEdit[idx]) ?: g0
+                        val k = 100.0 / g0
                         val n = nutrOf(i)
                         val existing = all.firstOrNull { it.name == i.name }
                         val f = existing ?: repo.dao.food(repo.saveFood(
                             Food(name = i.name, kcal = n.kcal * k, protein = n.protein * k, carbs = n.carbs * k, sugar = n.sugar * k,
-                                fat = n.fat * k, satFat = n.satFat * k, zero = i.zeroColors, source = "AI", approx = true, icon = i.icon),
-                            listOf(i.amount.ifBlank { "מנה" } to g)
+                                fat = n.fat * k, satFat = n.satFat * k, zero = i.zeroColors, source = "AI", approx = true, icon = i.icon,
+                                fiber = n.fiber * k, addedSugar = n.added * k),
+                            listOf(i.amount.ifBlank { "מנה" } to g0)
                         ))!!
-                        val sv = if (existing == null) repo.dao.servings(f.id).firstOrNull() else null
-                        repo.logFood(day, meal, f, sv, 1.0, g, emptyList(), if (existing != null) i.amount.ifBlank { null } else null)
+                        repo.logFood(day, meal, f, null, 1.0, g, emptyList())
                     }
                     if (rows.size >= 2 && !shabbat && repo.dao.meals().none { it.name == r.name }) {
                         val logs = repo.dao.logs(day).sortedByDescending { it.createdAt }.take(rows.size)
@@ -666,10 +715,11 @@ private fun EstimateCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, mea
             HGap()
             if (rows.size == 1) OutlinedButton(onClick = {
                 val (i, _, _) = rows[0]
-                val g = maxOf(1.0, i.grams); val n = nutrOf(i); val k = 100.0 / g
+                val g = baseG(i); val n = nutrOf(i); val k = 100.0 / g
                 nav.go(Scr.Edit(null, day, meal, Prefill(
                     name = i.name, kcal = n.kcal * k, protein = n.protein * k, carbs = n.carbs * k, sugar = n.sugar * k,
-                    fat = n.fat * k, satFat = n.satFat * k, sizes = listOf(i.amount.ifBlank { "מנה" } to g), source = "AI", icon = i.icon,
+                    fat = n.fat * k, satFat = n.satFat * k, fiber = n.fiber * k, addedSugar = n.added * k,
+                    sizes = listOf(i.amount.ifBlank { "מנה" } to g), source = "AI", icon = i.icon,
                     note = "הערכה של ה-AI. אפשר לתקן לפני שמירה."
                 )))
             }) { Text("תקן") }

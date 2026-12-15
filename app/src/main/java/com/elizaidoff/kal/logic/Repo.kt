@@ -52,30 +52,73 @@ class Repo(private val ctx: Context) {
         changed()
     }
 
-    /** Recalculate stored points of all logs with the current rounding (one-time after an update). */
-    suspend fun recomputeAllPoints() {
-        for (e in dao.allLogs()) {
-            if (e.zero) continue
-            val pts = Points.smart(Nutr(e.kcal, e.protein, 0.0, e.sugar, 0.0, e.satFat))
-            if (pts != e.points) dao.updateLog(e.copy(points = pts))
+    /** Nutrients stored on an entry (snapshot). */
+    fun nutrOf(e: LogEntry) = Nutr(e.kcal, e.protein, 0.0, e.sugar, 0.0, e.satFat, e.fiber ?: 0.0, e.addedSugar ?: e.sugar)
+
+    /**
+     * Same food twice in the same meal: each entry is rounded on its own (.75 rule), but if together they
+     * reach a whole point more than that (0.5 + 0.5 coffee = 1), the extra point goes on the latest entry.
+     */
+    suspend fun normalize(day: Long, meal: Int, foodId: Long?) {
+        val group = dao.logs(day).filter { it.meal == meal && (foodId == null || it.foodId == foodId) }
+        val byFood = if (foodId == null) group.groupBy { it.foodId ?: -it.id } else mapOf(foodId to group)
+        for ((_, g0) in byFood) {
+            val g = g0.sortedBy { it.createdAt }
+            val base = g.map { if (it.zero) 0 else Points.round75(it.raw ?: Points.raw(nutrOf(it))) }
+            val sumRaw = g.filter { !it.zero }.sumOf { it.raw ?: Points.raw(nutrOf(it)) }
+            val total = maxOf(base.sum(), kotlin.math.floor(sumRaw + 1e-9).toInt())
+            g.forEachIndexed { i, e ->
+                val want = base[i] + if (i == g.lastIndex) total - base.sum() else 0
+                if (e.points != want) dao.updateLog(e.copy(points = want))
+            }
         }
+    }
+
+    /** Fill in fiber / added sugar for the user's own foods with the AI. Returns true if something changed. */
+    suspend fun enrichFoods(): Boolean {
+        val ai = com.elizaidoff.kal.ai.AiSettings(ctx)
+        if (!ai.any) return false
+        val todo = dao.allFoods().filter { it.source != "TZ" && (it.fiber == null || it.addedSugar == null) }
+        if (todo.isEmpty()) return false
+        var any = false
+        for (chunk in todo.chunked(40)) {
+            val res = com.elizaidoff.kal.ai.Ai.enrich(ai, chunk)
+            for (f in chunk) {
+                val (fb, ad) = res[f.id] ?: continue
+                dao.updateFood(f.copy(fiber = f.fiber ?: fb, addedSugar = f.addedSugar ?: minOf(ad, f.sugar ?: ad)))
+                any = true
+            }
+        }
+        return any
+    }
+
+    /** Re-evaluate every log from its food (new formula, colors, rounding). */
+    suspend fun recomputeAll(from: Long = 0) {
+        val p = profile()
+        val colors = HashMap<Long, String>()
+        val touched = mutableSetOf<Pair<Long, Int>>()
+        for (e in dao.allLogs().filter { it.day >= from }) {
+            val f = e.foodId?.let { dao.food(it) }
+            val c = colors.getOrPut(e.day) { colorOn(p, e.day) }
+            val upd = if (f != null && e.grams > 0) {
+                val ids = e.choiceIds.split(",").mapNotNull { it.toLongOrNull() }
+                val choices = if (ids.isEmpty()) emptyList() else groupsWithChoices(f.id).flatMap { it.second }.filter { it.id in ids }
+                val n = nutrients(f, e.grams, choices)
+                val zero = f.zero.contains(c) && choices.all { it.kcal <= 0.0 }
+                e.copy(kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat, fiber = n.fiber, addedSugar = n.added,
+                    zero = zero, raw = if (zero) 0.0 else Points.raw(n))
+            } else e.copy(raw = if (e.zero) 0.0 else Points.raw(nutrOf(e)))
+            if (upd != e) dao.updateLog(upd)
+            touched += e.day to e.meal
+        }
+        for ((d, m) in touched) normalize(d, m, null)
         changed()
     }
 
-    /** Re-evaluate ZeroPoint status of logged foods from [from] onward (after a color change). */
-    suspend fun recomputeLogs(from: Long) {
-        val p = profile()
-        val logs = dao.allLogs().filter { it.day >= from && it.foodId != null }
-        val colors = HashMap<Long, String>()
-        for (e in logs) {
-            val f = dao.food(e.foodId!!) ?: continue
-            if (f.zero.isBlank() && !e.zero) continue
-            val c = colors.getOrPut(e.day) { colorOn(p, e.day) }
-            val zero = f.zero.contains(c) && e.choicesLabel.isEmpty()
-            val pts = if (zero) 0 else Points.smart(Nutr(e.kcal, e.protein, 0.0, e.sugar, 0.0, e.satFat))
-            if (zero != e.zero || pts != e.points) dao.updateLog(e.copy(zero = zero, points = pts))
-        }
-    }
+    @Deprecated("use recomputeAll") suspend fun recomputeAllPoints() = recomputeAll()
+
+    /** After a color change. */
+    suspend fun recomputeLogs(from: Long) = recomputeAll(from)
 
     /** Rules for [day]: week start, that day's budget (by that day's weight and color), weekly points. */
     suspend fun rule(day: Long): WeekRule {
@@ -99,14 +142,16 @@ class Repo(private val ctx: Context) {
 
     fun nutrients(food: Food, grams: Double, choices: List<OptionChoice>): Nutr {
         val k = grams / 100.0
-        val missingSat = food.satFat == null
-        val missingSugar = food.sugar == null
-        // missing fields are estimated conservatively (never as zero)
+        // missing fields are estimated, never taken as zero
         val sat = food.satFat ?: (food.fat * 0.4)
         val sug = food.sugar ?: (food.carbs * 0.3)
-        var n = Nutr(food.kcal * k, food.protein * k, food.carbs * k, sug * k, food.fat * k, sat * k)
-        for (c in choices) n += Nutr(c.kcal, c.protein, c.carbs, c.sugar, c.fat, c.satFat)
-        if (missingSat || missingSugar) { /* flagged via approx on the entry */ }
+        val added = food.addedSugar ?: sug
+        val fiber = food.fiber ?: 0.0
+        var n = Nutr(food.kcal * k, food.protein * k, food.carbs * k, sug * k, food.fat * k, sat * k, fiber * k, added * k)
+        for (c in choices) {
+            val sweet = listOf("סוכר", "סילאן", "דבש", "סירופ", "ממתיק").any { c.label.contains(it) } && !c.label.contains("בלי")
+            n += Nutr(c.kcal, c.protein, c.carbs, c.sugar, c.fat, c.satFat, 0.0, if (sweet) c.sugar else 0.0)
+        }
         return n
     }
 
@@ -117,39 +162,83 @@ class Repo(private val ctx: Context) {
         return n to if (zero) 0 else Points.smart(n)
     }
 
+    private fun amountLabel(food: Food, serving: Serving?, qty: Double, grams: Double) = buildString {
+        if (serving != null) {
+            if (qty != 1.0) append(fmtQty(qty)).append(" × ")
+            append(serving.label).append(" (").append((serving.grams).roundToInt()).append(" ").append(Sizes.unit(food.name)).append(")")
+        } else append(grams.roundToInt()).append(" ").append(Sizes.unit(food.name))
+    }
+
+    private fun entryFor(day: Long, meal: Int, food: Food, serving: Serving?, qty: Double, grams: Double, choices: List<OptionChoice>, color: String): LogEntry {
+        val n = nutrients(food, grams, choices)
+        val zero = isZero(food, color) && choices.all { it.kcal <= 0.0 }
+        val raw = if (zero) 0.0 else Points.raw(n)
+        return LogEntry(
+            day = day, meal = meal, foodId = food.id, name = food.name, amountLabel = amountLabel(food, serving, qty, grams), grams = grams,
+            servingId = serving?.id ?: -1, qty = qty,
+            choiceIds = choices.joinToString(",") { it.id.toString() },
+            choicesLabel = choices.filter { it.kcal > 0 || it.label.startsWith("חלב ש") }.joinToString(", ") { it.label },
+            kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat, fiber = n.fiber, addedSugar = n.added, raw = raw,
+            points = Points.round75(raw), zero = zero,
+            approx = food.approx || food.satFat == null || food.sugar == null || food.fiber == null || food.addedSugar == null
+        )
+    }
+
     suspend fun logFood(
         day: Long, meal: Int, food: Food, serving: Serving?, qty: Double, grams: Double,
-        choices: List<OptionChoice>, approxSize: String? = null
+        choices: List<OptionChoice>, @Suppress("UNUSED_PARAMETER") approxSize: String? = null
     ) {
-        val r = rule(day)
-        val n = nutrients(food, grams, choices)
-        val zero = isZero(food, r.color) && choices.all { it.kcal <= 0.0 }
-        val label = buildString {
-            if (approxSize != null) append(approxSize).append(" · ")
-            if (serving != null) {
-                append(fmtQty(qty)).append(" ").append(serving.label)
-            } else append(grams.roundToInt()).append(" גרם")
-        }
-        dao.insertLog(
-            LogEntry(
-                day = day, meal = meal, foodId = food.id, name = food.name, amountLabel = label, grams = grams,
-                servingId = serving?.id ?: -1, qty = qty,
-                choiceIds = choices.joinToString(",") { it.id.toString() },
-                choicesLabel = choices.filter { it.kcal > 0 || it.label.startsWith("חלב ש") }.joinToString(", ") { it.label },
-                kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat,
-                points = if (zero) 0 else Points.smart(n), zero = zero,
-                approx = food.approx || approxSize != null || food.satFat == null || food.sugar == null
-            )
-        )
+        dao.insertLog(entryFor(day, meal, food, serving, qty, grams, choices, rule(day).color))
+        if (serving == null) learnSize(food, grams / maxOf(qty, 0.0001))
+        normalize(day, meal, food.id)
         changed()
+    }
+
+    /** Edit an existing entry in place (amount, size, options, meal). */
+    suspend fun updateEntry(old: LogEntry, food: Food, serving: Serving?, qty: Double, grams: Double, choices: List<OptionChoice>, meal: Int) {
+        val e = entryFor(old.day, meal, food, serving, qty, grams, choices, rule(old.day).color)
+        dao.updateLog(e.copy(id = old.id, createdAt = old.createdAt))
+        if (serving == null) learnSize(food, grams / maxOf(qty, 0.0001))
+        normalize(old.day, old.meal, food.id)
+        if (meal != old.meal) normalize(old.day, meal, food.id)
+        changed()
+    }
+
+    /** Small / medium / large for a food (created from its known sizes the first time). */
+    suspend fun sizes(food: Food): List<Serving> {
+        val cur = dao.servings(food.id)
+        if (Sizes.isTriple(cur)) return cur.sortedBy { it.grams }
+        val t = Sizes.derive(cur.map { it.grams })
+        dao.deleteServings(food.id)
+        t.forEachIndexed { i, g -> dao.insertServings(listOf(Serving(foodId = food.id, label = Sizes.LABELS[i], grams = g, sort = i))) }
+        return dao.servings(food.id).sortedBy { it.grams }
+    }
+
+    /** A hand-typed amount replaces the closest of the three sizes next time. */
+    private suspend fun learnSize(food: Food, grams: Double) {
+        if (grams <= 0) return
+        val cur = sizes(food)
+        val closest = cur.minByOrNull { kotlin.math.abs(it.grams - grams) } ?: return
+        if (kotlin.math.abs(closest.grams - grams) < 0.5) return
+        val vals = cur.map { if (it.id == closest.id) grams else it.grams }.sorted()
+        cur.sortedBy { it.sort }.forEachIndexed { i, s -> dao.updateServing(s.copy(grams = Sizes.nice(vals[i]), label = Sizes.LABELS[i], sort = i)) }
     }
 
     /** Re-log an existing entry (yesterday / saved meal) into another day/meal, keeping its snapshot. */
     suspend fun relog(e: LogEntry, day: Long, meal: Int) {
         val r = rule(day)
         val food = e.foodId?.let { dao.food(it) }
+        var src = e
+        if (food != null && e.grams > 0) {
+            val ids = e.choiceIds.split(",").mapNotNull { it.toLongOrNull() }
+            val choices = if (ids.isEmpty()) emptyList() else groupsWithChoices(food.id).flatMap { it.second }.filter { it.id in ids }
+            val n = nutrients(food, e.grams, choices)
+            src = e.copy(kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat, fiber = n.fiber, addedSugar = n.added)
+        }
         val zero = if (food != null) isZero(food, r.color) && e.choicesLabel.isEmpty() else e.zero
-        dao.insertLog(e.copy(id = 0, day = day, meal = meal, zero = zero, points = if (zero) 0 else Points.smart(Nutr(e.kcal, e.protein, 0.0, e.sugar, 0.0, e.satFat)), createdAt = System.currentTimeMillis()))
+        val raw = if (zero) 0.0 else Points.raw(nutrOf(src))
+        dao.insertLog(src.copy(id = 0, day = day, meal = meal, zero = zero, raw = raw, points = Points.round75(raw), createdAt = System.currentTimeMillis()))
+        normalize(day, meal, e.foodId)
         changed()
     }
 
@@ -185,14 +274,14 @@ class Repo(private val ctx: Context) {
         dao.insertLog(
             LogEntry(
                 day = day, meal = meal, foodId = foodId, name = name, amountLabel = amount, grams = 0.0,
-                kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat,
-                points = Points.smart(n), zero = false, approx = approx
+                kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat, fiber = n.fiber, addedSugar = n.added,
+                raw = Points.raw(n), points = Points.smart(n), zero = false, approx = approx
             )
         )
         changed()
     }
 
-    suspend fun deleteLog(e: LogEntry) { dao.deleteLog(e); changed() }
+    suspend fun deleteLog(e: LogEntry) { dao.deleteLog(e); normalize(e.day, e.meal, e.foodId); changed() }
 
     suspend fun copyDay(from: Long, to: Long) {
         for (e in dao.logs(from)) relog(e, to, e.meal)

@@ -38,7 +38,8 @@ class AiSettings(ctx: Context) {
 
 data class AiNutr(
     val name: String,
-    val kcal: Double, val protein: Double, val carbs: Double, val sugar: Double?, val fat: Double, val satFat: Double?
+    val kcal: Double, val protein: Double, val carbs: Double, val sugar: Double?, val fat: Double, val satFat: Double?,
+    val fiber: Double? = null, val addedSugar: Double? = null
 )
 
 data class LabelResult(val per100: AiNutr, val sizes: List<Pair<String, Double>>, val icon: String)
@@ -81,8 +82,10 @@ object Ai {
 החזר JSON:
 {"name": "שם המוצר בעברית כפי שמופיע או כמו שאנשים קוראים לו",
  "icon": "אימוג'י אחד שמתאים למוצר",
- "per100": {"kcal": מספר, "protein": מספר, "carbs": מספר, "sugar": מספר או null, "fat": מספר, "satFat": מספר או null},
+ "per100": {"kcal": מספר, "protein": מספר, "carbs": מספר, "sugar": מספר או null, "fat": מספר, "satFat": מספר או null,
+            "fiber": מספר או null, "addedSugar": מספר},
  "sizes": [{"label": "שקית 55 גרם", "grams": 55}, ...]}
+addedSugar = סוכר מוסף ל-100 גרם. אם לא רשום בתווית, הערך אותו לפי רשימת הרכיבים: סוכר מפרי, ירק או לקטוז מחלב אינו מוסף; סוכר, סילאן, דבש, סירופ, גלוקוזה ותרכיז מיץ הם מוספים. במוצר חלב ממותק, המוסף הוא הסוכר פחות כ-4.7 גרם לקטוז.
 ב-sizes רשום את גודל האריזה שבתמונה ואת הגדלים הנפוצים האחרים של אותו מוצר בישראל, וגם מנה טיפוסית אם רלוונטי. null רק אם השדה באמת לא מופיע."""
         val j = ask(s, prompt, image)
         return LabelResult(parseNutr(j.getJSONObject("per100"), j.optString("name", hint ?: "")), parseSizes(j), j.optString("icon", "🍽️"))
@@ -93,6 +96,8 @@ object Ai {
         val prompt = """${hist}המשתמש מתאר מה הוא אכל: "$text"
 פרק את מה שתואר לרכיבים נפרדים (למשל "טוסט עם ירקות" = לחם טוסט, גבינה צהובה, עגבנייה, מלפפון). מאכל שהוא יחידה אחת מוכנה (צ'ולנט, קוגל, פיצה, חטיף) הוא רכיב אחד.
 לכל רכיב תן ערכים תזונתיים לפי הכמות שתוארה. אם הכמות לא צוינה, הנח מנה טיפוסית ורשום אותה.
+כשאתה לא בטוח: בקלוריות, שומן רווי וסוכר מוסף קח את אמצע ההערכה שלך. בסיבים ובחלבון קח את הצד הגבוה של הערכה זהירה והגיונית (לא מוגזם).
+addedSugar = סוכר מוסף בלבד: סוכר מפרי, ממיץ טבעי סחוט או לקטוז מחלב אינו מוסף; סוכר, סירופ, דבש, סילאן, ריבה ומשקה ממותק הם מוספים.
 לכל רכיב קבע zeroCat, רק עבור רכיב טהור ולא מעובד שאפשר לזהות כך:
 FRUIT_VEG = פרי או ירק טרי/קפוא בלי שמן ובלי סוכר (לא תפוח אדמה, לא אבוקדו, לא פרי מיובש, לא מיץ)
 EGG = ביצה (בלי שמן טיגון)
@@ -109,7 +114,8 @@ NONE = כל השאר: כל מה שמטוגן, ברוטב, עם שמן, מעוב�
 {"name": "שם קצר לכל הארוחה, למשל טוסט עם ירקות",
  "icon": "אימוג'י אחד",
  "items": [{"name": "שם הרכיב", "icon": "אימוג'י", "amount": "כמות, למשל 2 פרוסות", "grams": מספר,
-            "kcal": מספר, "protein": מספר, "carbs": מספר, "sugar": מספר, "fat": מספר, "satFat": מספר, "zeroCat": "..."}],
+            "kcal": מספר, "protein": מספר, "carbs": מספר, "sugar": מספר, "fat": מספר, "satFat": מספר,
+            "fiber": מספר, "addedSugar": מספר, "zeroCat": "..."}],
  "confidence": "גבוה" או "בינוני" או "נמוך",
  "note": "משפט קצר על ההנחות",
  "question": null או שאלה אחת קצרה רק אם בלי תשובה אי אפשר להעריך}"""
@@ -124,13 +130,33 @@ NONE = כל השאר: כל מה שמטוגן, ברוטב, עם שמן, מעוב�
         }
         val tot = items.fold(AiNutr(j.optString("name", text), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)) { acc, it ->
             acc.copy(kcal = acc.kcal + it.nutr.kcal, protein = acc.protein + it.nutr.protein, carbs = acc.carbs + it.nutr.carbs,
-                sugar = (acc.sugar ?: 0.0) + (it.nutr.sugar ?: 0.0), fat = acc.fat + it.nutr.fat, satFat = (acc.satFat ?: 0.0) + (it.nutr.satFat ?: 0.0))
+                sugar = (acc.sugar ?: 0.0) + (it.nutr.sugar ?: 0.0), fat = acc.fat + it.nutr.fat, satFat = (acc.satFat ?: 0.0) + (it.nutr.satFat ?: 0.0),
+                fiber = (acc.fiber ?: 0.0) + (it.nutr.fiber ?: 0.0), addedSugar = (acc.addedSugar ?: 0.0) + (it.nutr.addedSugar ?: 0.0))
         }
         return EstimateResult(
             items = items, name = j.optString("name", text), amount = "", grams = items.sumOf { it.grams },
             total = tot, confidence = j.optString("confidence", ""), note = j.optString("note", ""), question = q,
             sizes = emptyList(), icon = j.optString("icon", "🍽️")
         )
+    }
+
+    /** Estimate fiber and added sugar per 100 g for foods saved before these fields existed. */
+    suspend fun enrich(s: AiSettings, foods: List<com.elizaidoff.kal.data.Food>): Map<Long, Pair<Double, Double>> {
+        val list = foods.joinToString("\n") { f ->
+            "${f.id}: ${f.name} | ל-100 גרם: ${f.kcal.toInt()} קלוריות, פחמימות ${f.carbs}, סוכר ${f.sugar ?: "?"}, חלבון ${f.protein}"
+        }
+        val prompt = """לכל מאכל ברשימה הערך ל-100 גרם: סיבים תזונתיים (fiber) וסוכר מוסף (addedSugar).
+סוכר מפרי, ממיץ טבעי סחוט או לקטוז מחלב אינו מוסף. סוכר, סירופ, דבש, סילאן, ריבה ומשקה ממותק הם מוספים.
+כשאתה לא בטוח: בסוכר מוסף קח את אמצע ההערכה, בסיבים את הצד הגבוה של הערכה זהירה והגיונית.
+$list
+החזר JSON: {"items": [{"id": מספר, "fiber": מספר, "addedSugar": מספר}]}"""
+        val j = ask(s, prompt, null)
+        val a = j.optJSONArray("items") ?: return emptyMap()
+        return (0 until a.length()).mapNotNull { i ->
+            val o = a.optJSONObject(i) ?: return@mapNotNull null
+            val f = o.optDouble("fiber"); val ad = o.optDouble("addedSugar")
+            if (f.isNaN() || ad.isNaN()) null else o.optLong("id") to (maxOf(0.0, f) to maxOf(0.0, ad))
+        }.toMap()
     }
 
     /** Pick up to 3 foods from the user's list that match a package photo. */
@@ -225,7 +251,8 @@ $list
     private fun parseNutr(o: JSONObject, name: String) = AiNutr(
         name = name,
         kcal = num(o, "kcal") ?: 0.0, protein = num(o, "protein") ?: 0.0, carbs = num(o, "carbs") ?: 0.0,
-        sugar = num(o, "sugar"), fat = num(o, "fat") ?: 0.0, satFat = num(o, "satFat")
+        sugar = num(o, "sugar"), fat = num(o, "fat") ?: 0.0, satFat = num(o, "satFat"),
+        fiber = num(o, "fiber"), addedSugar = num(o, "addedSugar")
     )
 
     private fun parseSizes(j: JSONObject): List<Pair<String, Double>> {
@@ -270,7 +297,8 @@ object OpenFoodFacts {
             fun v(k: String): Double? = if (n.has(k)) n.optDouble(k).takeIf { !it.isNaN() } else null
             val kcal = v("energy-kcal_100g") ?: return@withContext null
             val name = p.optString("product_name_he").ifBlank { p.optString("product_name") }.ifBlank { "מוצר $code" }
-            name to AiNutr(name, kcal, v("proteins_100g") ?: 0.0, v("carbohydrates_100g") ?: 0.0, v("sugars_100g"), v("fat_100g") ?: 0.0, v("saturated-fat_100g"))
+            name to AiNutr(name, kcal, v("proteins_100g") ?: 0.0, v("carbohydrates_100g") ?: 0.0, v("sugars_100g"), v("fat_100g") ?: 0.0, v("saturated-fat_100g"),
+                v("fiber_100g"), v("added-sugars_100g"))
         } catch (e: Exception) { null }
     }
 }

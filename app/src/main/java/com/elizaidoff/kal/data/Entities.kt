@@ -51,7 +51,11 @@ data class Food(
     val hidden: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     /** emoji shown when there is no package photo */
-    val icon: String = ""
+    val icon: String = "",
+    /** per 100 g; null = not known yet */
+    val fiber: Double? = null,
+    /** per 100 g; null = not known yet (then all sugar counts as added) */
+    val addedSugar: Double? = null
 )
 
 @Entity(indices = [Index("foodId")])
@@ -110,7 +114,11 @@ data class LogEntry(
     val points: Int,
     val zero: Boolean,
     val approx: Boolean,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val fiber: Double? = null,
+    val addedSugar: Double? = null,
+    /** exact (unrounded) points of this entry */
+    val raw: Double? = null
 )
 
 @Entity

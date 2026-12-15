@@ -130,7 +130,7 @@ fun QuickSheet(repo: Repo, nav: Nav, onDismiss: () -> Unit) {
                     scope.launch {
                         val last = repo.lastUse(f.id)
                         if (last != null) repo.relog(last, today, meal) else {
-                            val s = repo.dao.servings(f.id).firstOrNull()
+                            val s = repo.sizes(f).getOrNull(1)
                             repo.logFood(today, meal, f, s, 1.0, s?.grams ?: 100.0, emptyList())
                         }
                         toast(ctx, "נרשם: " + f.name)

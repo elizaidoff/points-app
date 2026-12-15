@@ -49,7 +49,7 @@ import kotlinx.coroutines.launch
 sealed class Scr {
     data object Home : Scr()
     data class Add(val day: Long, val meal: Int, val action: String? = null) : Scr()
-    data class Log(val foodId: Long, val day: Long, val meal: Int) : Scr()
+    data class Log(val foodId: Long, val day: Long, val meal: Int, val entryId: Long? = null) : Scr()
     data class Edit(val foodId: Long?, val day: Long?, val meal: Int?, val prefill: Prefill? = null) : Scr()
     data class Chat(val day: Long, val meal: Int, val shabbat: Boolean = false) : Scr()
     data object Progress : Scr()
@@ -63,6 +63,7 @@ data class Prefill(
     val name: String = "", val barcode: String? = null,
     val kcal: Double? = null, val protein: Double? = null, val carbs: Double? = null,
     val sugar: Double? = null, val fat: Double? = null, val satFat: Double? = null,
+    val fiber: Double? = null, val addedSugar: Double? = null,
     val sizes: List<Pair<String, Double>> = emptyList(), val source: String = "MANUAL",
     val note: String? = null, val autoLabel: Boolean = false, val icon: String = ""
 )
@@ -146,7 +147,7 @@ class MainActivity : FragmentActivity() {
             Column(Modifier.weight(1f)) { when (val s = nav.top) {
                 is Scr.Home -> HomeScreen(repo, nav)
                 is Scr.Add -> AddScreen(repo, nav, s.day, s.meal, s.action)
-                is Scr.Log -> LogScreen(repo, nav, s.foodId, s.day, s.meal)
+                is Scr.Log -> LogScreen(repo, nav, s.foodId, s.day, s.meal, s.entryId)
                 is Scr.Edit -> EditFoodScreen(repo, nav, s)
                 is Scr.Chat -> ChatScreen(repo, nav, s.day, s.meal, s.shabbat)
                 is Scr.Progress -> ProgressScreen(repo, nav)

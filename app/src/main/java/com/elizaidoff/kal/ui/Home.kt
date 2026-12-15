@@ -223,7 +223,7 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
                             Text("${ml.sumOf { it.points }} נק׳", fontWeight = FontWeight.Bold)
                         }
                         for (e in ml) Box(Modifier.padding(horizontal = 16.dp)) {
-                            EntryRow(e, onClick = { e.foodId?.let { nav.go(Scr.Log(it, day, m)) } }, onDelete = { scope.launch { repo.deleteLog(e) } })
+                            EntryRow(e, onClick = { e.foodId?.let { nav.go(Scr.Log(it, day, m, e.id)) } }, onDelete = { scope.launch { repo.deleteLog(e) } })
                         }
                         Row(Modifier.padding(horizontal = 8.dp)) {
                             TextButton(onClick = { nav.go(Scr.Add(day, m)) }) { Text("+ תעד " + Repo.mealName(m), color = Teal, fontWeight = FontWeight.SemiBold) }

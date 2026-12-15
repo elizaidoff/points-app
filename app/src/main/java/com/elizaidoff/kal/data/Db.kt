@@ -201,6 +201,7 @@ interface KalDao {
     @Delete suspend fun deleteFood(f: Food)
     @Insert suspend fun insertFoods(x: List<Food>): List<Long>
     @Insert suspend fun insertServings(x: List<Serving>)
+    @Update suspend fun updateServing(x: Serving)
 
     @Query("SELECT * FROM Serving") suspend fun allServings(): List<Serving>
     @Query("SELECT * FROM OptionGroup") suspend fun allGroups(): List<OptionGroup>
@@ -255,9 +256,19 @@ interface KalDao {
         LogEntry::class, DayState::class, Activity::class, Weight::class, WeekRule::class,
         SavedMeal::class, SavedMealItem::class, PendingPhoto::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
+val M1_2 = object : androidx.room.migration.Migration(1, 2) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Food ADD COLUMN fiber REAL")
+        db.execSQL("ALTER TABLE Food ADD COLUMN addedSugar REAL")
+        db.execSQL("ALTER TABLE LogEntry ADD COLUMN fiber REAL")
+        db.execSQL("ALTER TABLE LogEntry ADD COLUMN addedSugar REAL")
+        db.execSQL("ALTER TABLE LogEntry ADD COLUMN raw REAL")
+    }
+}
+
 abstract class KalDb : RoomDatabase() {
     abstract fun dao(): KalDao
 
@@ -265,6 +276,7 @@ abstract class KalDb : RoomDatabase() {
         @Volatile private var inst: KalDb? = null
         fun get(ctx: Context): KalDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, KalDb::class.java, "kal.db")
+                .addMigrations(M1_2)
                 .build().also { inst = it }
         }
     }
