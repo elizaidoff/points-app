@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -58,45 +59,64 @@ fun HomeScreen(repo: Repo, nav: Nav) {
     var profile by remember { mutableStateOf<Profile?>(null) }
     var week by remember { mutableStateOf<WeekCalc?>(null) }
     var streak by remember { mutableIntStateOf(0) }
+    var showWeek by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    var headerPx by remember { mutableIntStateOf(1) }
     LaunchedEffect(t, nav.day) { profile = repo.profile(); week = repo.week(nav.day); streak = repo.streak() }
     val p = profile ?: return
     val w = week ?: return
     val lastAllowed = Days.weekStart(today, p.weekStartDay) + 6
 
-    Column(Modifier.fillMaxSize()) {
-        // ---------- navy header
-        Column(Modifier.fillMaxWidth().background(Navy).padding(bottom = 12.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.padding(6.dp).clickable { nav.go(Scr.Settings) }) { Avatar(p, 34) }
-                Text(dateTitle(nav.day), Modifier.weight(1f), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                IconButton(onClick = { nav.go(Scr.Settings) }) { Icon(Icons.Filled.Settings, "הגדרות", tint = Color.White) }
-            }
-            WeekStrip(w, nav.day, today, lastAllowed) { nav.day = it }
-            Gap(10)
-            Segmented(listOf("אוכל", "משקל", "פעילות"), nav.tab) { nav.tab = it }
-            if (nav.tab == 0) {
-                Gap(14)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BigStat(w.bankLeft.toString(), "שבועיים", Modifier.weight(1f))
-                    Ring(w.todayLeft, w.daily, 150.dp, 12.dp, color = Color.White, track = Color(0x33FFFFFF)) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(w.todayLeft.toString(), fontSize = 52.sp, fontWeight = FontWeight.Black, color = Color.White)
-                            Text("נשארו", color = Color.White, fontSize = 14.sp)
-                        }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+            // ---------- compact navy header (scrolls away with the content)
+            Column(
+                Modifier.fillMaxWidth().background(Navy).padding(bottom = 10.dp)
+                    .onSizeChanged { headerPx = it.height }
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.clip(CircleShape).clickable { nav.go(Scr.Settings) }) { Avatar(p, 34) }
+                    Row(
+                        Modifier.weight(1f).clickable { showWeek = !showWeek }.padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(dateTitle(nav.day), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Icon(if (showWeek) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, "בחירת יום", tint = Color.White)
                     }
-                    BigStat(w.todayUsed.toString(), "נוצלו", Modifier.weight(1f))
+                    Text(if (streak > 0) "🔥$streak" else "🔥", color = Color.White, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 6.dp))
                 }
-                Gap(8)
-                Text(
-                    if (streak > 0) "🔥 רצף תיעוד של $streak ימים" else "🔥 תעד ארוחה כדי להתחיל רצף",
-                    Modifier.fillMaxWidth(), color = Color.White, fontSize = 14.sp, textAlign = TextAlign.Center
-                )
+                if (showWeek) WeekStrip(w, nav.day, today, lastAllowed) { nav.day = it; showWeek = false }
+                Gap(4)
+                Segmented(listOf("אוכל", "משקל", "פעילות"), nav.tab) { nav.tab = it }
+                if (nav.tab == 0) {
+                    Gap(10)
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        BigStat(w.bankLeft.toString(), "שבועיים", Modifier.weight(1f))
+                        Ring(w.todayLeft, w.daily, 116.dp, 9.dp, color = Color.White, track = Color(0x33FFFFFF)) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(w.todayLeft.toString(), fontSize = 40.sp, fontWeight = FontWeight.Black, color = Color.White)
+                                Text("נשארו", color = Color.White, fontSize = 12.sp)
+                            }
+                        }
+                        BigStat(w.todayUsed.toString(), "נוצלו", Modifier.weight(1f))
+                    }
+                }
+            }
+            when (nav.tab) {
+                0 -> FoodTab(repo, nav, w)
+                1 -> WeightTab(repo, p)
+                else -> ActivityTab(repo, nav, w)
             }
         }
-        when (nav.tab) {
-            0 -> FoodTab(repo, nav, w)
-            1 -> WeightTab(repo, p)
-            else -> ActivityTab(repo, nav, w)
+        // thin bar that stays on top once the header has scrolled away
+        if (nav.tab == 0 && scroll.value > headerPx - 40) {
+            Row(
+                Modifier.fillMaxWidth().background(Navy).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(dateTitle(nav.day), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("נשארו ${w.todayLeft} · שבועיים ${w.bankLeft}", color = Color.White)
+            }
         }
     }
 }
@@ -173,8 +193,8 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
         logs = repo.dao.logs(day); dstate = repo.day(day); missed = repo.missedDay()
         yesterdayHas = repo.dao.logs(day - 1).isNotEmpty(); water = Water.get(ctx, day)
     }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
+    Column(Modifier.fillMaxWidth()) {
+        Column {
             // search bar like WW: tap to search, barcode, photo
             Row(
                 Modifier.fillMaxWidth().padding(16.dp, 14.dp, 16.dp, 6.dp).clip(RoundedCornerShape(50))
@@ -189,7 +209,7 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
             }
         }
         val md = missed
-        if (md != null && askMissed && day == Days.today()) item {
+        if (md != null && askMissed && day == Days.today()) Column {
             SectionCard {
                 Text("${Days.label(md)} לא תועד. בערך, ביחס לתקציב:", fontWeight = FontWeight.SemiBold)
                 Row {
@@ -203,13 +223,13 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
                 }
             }
         }
-        if (dstate.estimate != null && logs.isEmpty()) item {
+        if (dstate.estimate != null && logs.isEmpty()) Column {
             SectionCard {
                 Text("נרשם בהערכה: " + when (dstate.estimate) { "LESS" -> "פחות מהתקציב"; "MORE" -> "יותר מהתקציב"; else -> "קרוב לתקציב" } + " · ${dstate.estimatePoints} נק׳")
                 TextButton(onClick = { scope.launch { repo.setEstimate(day, null) } }) { Text("בטל הערכה") }
             }
         }
-        item {
+        Column {
             Card(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -234,7 +254,7 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
                 }
             }
         }
-        item {
+        Column {
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("💧", fontSize = 26.sp); HGap(10)
@@ -245,7 +265,7 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
                 }
             }
         }
-        item {
+        Column {
             Text("ערכים תזונתיים היום", Modifier.padding(20.dp, 10.dp, 20.dp, 4.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Row(Modifier.padding(horizontal = 12.dp)) {
                 Nutrient("🍗", "חלבון", "${logs.sumOf { it.protein }.toInt()} ג׳", Modifier.weight(1f))
@@ -283,8 +303,8 @@ private fun WeightTab(repo: Repo, p: Profile) {
     var dlg by remember { mutableStateOf(false) }
     LaunchedEffect(t) { ws = repo.dao.weights() }
     val cur = ws.lastOrNull()?.kg ?: p.startWeightKg
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
+    Column(Modifier.fillMaxWidth()) {
+        Column {
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -298,7 +318,7 @@ private fun WeightTab(repo: Repo, p: Profile) {
                 WeightChart(ws, p)
             }
         }
-        item {
+        Column {
             SectionCard {
                 Title("שקילות")
                 for (x in ws.reversed()) RowSB { Text(dateTitle(x.day)); Text(fmt1(x.kg) + " ק\"ג", fontWeight = FontWeight.Bold) }
@@ -329,8 +349,8 @@ private fun ActivityTab(repo: Repo, nav: Nav, w: WeekCalc) {
     val covered = acts.sumOf { it.stepsCovered }
     val stepPts = Points.stepPoints(dstate.steps, covered, kg)
     val minutes = acts.sumOf { it.minutes }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
+    Column(Modifier.fillMaxWidth()) {
+        Column {
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BigDark("+${w.activityByDay[day] ?: 0}", "נקודות", Modifier.weight(1f))
@@ -345,7 +365,7 @@ private fun ActivityTab(repo: Repo, nav: Nav, w: WeekCalc) {
                 }
             }
         }
-        item {
+        Column {
             SectionCard {
                 Title("מקורות")
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -359,7 +379,7 @@ private fun ActivityTab(repo: Repo, nav: Nav, w: WeekCalc) {
                 }
             }
         }
-        item {
+        Column {
             SectionCard {
                 RowSB {
                     Title("פעילות השבוע")
@@ -431,7 +451,7 @@ fun BottomBar(nav: Nav) {
                 }
             }
             BarItem(Icons.Filled.ChatBubbleOutline, "צ'אט", false, Modifier.weight(1f)) { nav.go(Scr.Chat(nav.day, Repo.mealForNow())) }
-            BarItem(Icons.Filled.Menu, "עוד", false, Modifier.weight(1f)) { nav.go(Scr.Settings) }
+            BarItem(Icons.Filled.MenuBook, "המאכלים שלי", false, Modifier.weight(1f)) { nav.go(Scr.Foods) }
         }
     }
 }

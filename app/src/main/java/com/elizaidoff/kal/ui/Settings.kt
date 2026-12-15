@@ -448,7 +448,10 @@ fun FoodsScreen(repo: Repo, nav: Nav) {
     var foods by remember { mutableStateOf<List<Food>>(emptyList()) }
     LaunchedEffect(t, q) { foods = if (q.isBlank()) repo.ranked(null).all else repo.search(q, null) }
     Column(Modifier.fillMaxSize().imePadding()) {
-        TopBar("המאכלים שלי", nav) { TextButton(onClick = { nav.go(Scr.Edit(null, null, null)) }) { Text("+ חדש") } }
+        TopBar("המאכלים שלי", nav) {
+            TextButton(onClick = { nav.go(Scr.Meals) }) { Text("ארוחות") }
+            TextButton(onClick = { nav.go(Scr.Edit(null, null, null)) }) { Text("+ חדש") }
+        }
         OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), placeholder = { Text("חיפוש") }, singleLine = true)
         LazyColumn(Modifier.weight(1f)) {
             items(foods, key = { it.id }) { f ->
