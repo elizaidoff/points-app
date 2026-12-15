@@ -61,6 +61,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.unit.sp
 import com.elizaidoff.kal.ai.Ai
 import com.elizaidoff.kal.ai.AiException
@@ -642,6 +644,9 @@ fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean) {
                     if (!m.fromUser) HGap(6)
                     Column(
                         Modifier.widthIn(max = 300.dp)
+                            .then(if (m.fromUser && m.text != "תמונה") Modifier.pointerInput(m) {
+                                detectTapGestures(onLongPress = { if (!busy) { input = m.text; send() } })
+                            } else Modifier)
                             .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = if (m.fromUser) 4.dp else 18.dp, bottomEnd = if (m.fromUser) 18.dp else 4.dp))
                             .background(if (m.fromUser) Teal else Color.White)
                             .padding(12.dp)

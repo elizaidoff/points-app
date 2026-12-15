@@ -60,15 +60,30 @@ class Repo(private val ctx: Context) {
     /** Nutrients stored on an entry (snapshot). */
     fun nutrOf(e: LogEntry) = Nutr(e.kcal, e.protein, 0.0, e.sugar, 0.0, e.satFat, e.fiber ?: 0.0, e.addedSugar ?: e.sugar)
 
-    /**
-     * Same food twice in the same meal: each entry is rounded on its own (.75 rule), but if together they
-     * reach a whole point more than that (0.5 + 0.5 coffee = 1), the extra point goes on the latest entry.
-     */
+    /** Each entry rounded on its own (.75 rule); the day total is pooled in week(). */
     suspend fun normalize(day: Long, meal: Int, foodId: Long?) {
         for (e in dao.logs(day).filter { it.meal == meal }) {
             val want = if (e.zero) 0 else Points.round75(e.raw ?: Points.raw(nutrOf(e)))
             if (e.points != want) dao.updateLog(e.copy(points = want))
         }
+    }
+
+    /** Fill in fiber / added sugar for the user's own foods with the AI. Returns true if something changed. */
+    suspend fun enrichFoods(): Boolean {
+        val ai = com.elizaidoff.kal.ai.AiSettings(ctx)
+        if (!ai.any) return false
+        val todo = dao.allFoods().filter { it.source != "TZ" && (it.fiber == null || it.addedSugar == null) }
+        if (todo.isEmpty()) return false
+        var any = false
+        for (chunk in todo.chunked(40)) {
+            val res = com.elizaidoff.kal.ai.Ai.enrich(ai, chunk)
+            for (f in chunk) {
+                val (fb, ad) = res[f.id] ?: continue
+                dao.updateFood(f.copy(fiber = f.fiber ?: fb, addedSugar = f.addedSugar ?: minOf(ad, f.sugar ?: ad)))
+                any = true
+            }
+        }
+        return any
     }
 
     /** Re-evaluate every log from its food (new formula, colors, rounding). */
