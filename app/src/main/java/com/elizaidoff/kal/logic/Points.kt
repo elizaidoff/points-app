@@ -31,7 +31,7 @@ object Points {
 
     fun smart(n: Nutr): Int = round75(raw(n))
 
-    fun colorName(c: String) = when (c) { "B" -> "כחול"; "P" -> "סגול"; else -> "ירוק" }
+    fun colorName(c: String) = when (c) { "B" -> "כחול"; "P" -> "סגול"; "T" -> "תכלת"; else -> "ירוק" }
     fun colorFloor(c: String) = when (c) { "B" -> 23; "P" -> 16; else -> 30 }
 
     data class Budget(val daily: Int, val weekly: Int)

@@ -67,7 +67,8 @@ import java.time.LocalDate
 private val colorHelp = mapOf(
     "G" to "ירוק: הכי הרבה נקודות ביום, ורק פירות וירקות הם 0. מתאים למי שאוהב לספור הכל.",
     "B" to "כחול: אמצע. 0 נקודות גם לביצים, חזה עוף והודו, דגים, קטניות, יוגורט 0% ועוד.",
-    "P" to "סגול: הכי מעט נקודות, אבל גם תפוחי אדמה, אורז מלא, שיבולת שועל ודגנים מלאים הם 0."
+    "P" to "סגול: הכי מעט נקודות, אבל גם תפוחי אדמה, אורז מלא, שיבולת שועל ודגנים מלאים הם 0.",
+    "T" to "תכלת: אין מזונות חינם. התקציב לפי הגוף שלך וקצב הירידה שתבחר."
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -112,7 +113,7 @@ private fun PhotoPicker(photo: String?, onPhoto: (String) -> Unit) {
         }
     }
     OutlinedButton(onClick = { pick.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-        Text(if (photo != null) "✓ תמונת פרופיל · להחליף" else "תמונת פרופיל (לא חובה)")
+        Text(if (photo != null) "החלפת תמונה" else "תמונת פרופיל")
     }
     val b = src
     if (b != null) CropDialog(b, { src = null }) { out ->
@@ -208,7 +209,6 @@ fun Onboarding(repo: Repo) {
 
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Text("קל", fontSize = 56.sp, fontWeight = FontWeight.Black, color = Teal)
-        Sub("נקודות, לא קלוריות. בונים את זה פעם אחת.")
         Gap(20)
         when (step) {
             0 -> {
@@ -224,8 +224,8 @@ fun Onboarding(repo: Repo) {
                 Sub("הצבע קובע את האיזון בין כמות הנקודות לבין מה שחופשי (0). אפשר להחליף בכל יום בהגדרות.")
                 Gap()
                 val kg = num(weight) ?: 90.0
-                for (c in listOf("G", "B", "P")) {
-                    val b = Points.budget(male, LocalDate.now().year - (birth.toIntOrNull() ?: 2003), num(height) ?: 175.0, kg, c)
+                for (c in listOf("G", "B", "P", "T")) {
+                    val b = if (c == "T") Points.Budget(com.elizaidoff.kal.logic.Plan.tcheletDaily(male, LocalDate.now().year - (birth.toIntOrNull() ?: 2003), num(height) ?: 175.0, kg, kg * 0.0075), 35) else Points.budget(male, LocalDate.now().year - (birth.toIntOrNull() ?: 2003), num(height) ?: 175.0, kg, c)
                     SectionCardSelectable(color == c, { color = c }) {
                         Text(Points.colorName(c) + " · ${b.daily} ביום + ${b.weekly} לשבוע", fontWeight = FontWeight.Bold)
                         Sub(colorHelp[c]!!)
@@ -239,7 +239,6 @@ fun Onboarding(repo: Repo) {
                 Gap()
                 DayPicker("יום תחילת השבוע (הבנק מתאפס)", weekStart) { weekStart = it }
                 Gap()
-                Sub("שבת לא נספרת כיום מפוספס ואין בה תזכורות. מתעדים אותה בערב שבת או במוצאי שבת.")
             }
             3 -> {
                 Title("מפתח Gemini")
@@ -310,6 +309,11 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
     var ok by remember { mutableStateOf(ai.openaiKey) }
     var ob by remember { mutableStateOf(ai.openaiBase) }
     var om by remember { mutableStateOf(ai.openaiModel) }
+    var paceMode by remember { mutableStateOf(com.elizaidoff.kal.logic.Plan.mode(ctx)) }
+    var fixedKg by remember { mutableStateOf(com.elizaidoff.kal.logic.Plan.fixedKg(ctx)) }
+    var pounds by remember { mutableStateOf(com.elizaidoff.kal.logic.Plan.pounds(ctx)) }
+    var quickOn by remember { mutableStateOf(com.elizaidoff.kal.logic.Plan.quickOn(ctx)) }
+    fun bumpPlan() { repo.changed() }
     var lu by remember { mutableStateOf(Auth.user(ctx)) }
     var lp by remember { mutableStateOf("") }
     var lastBackup by remember { mutableStateOf(Backup.prefs(ctx).getLong("last", 0)) }
@@ -354,15 +358,35 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
                 Title("התוכנית")
                 Sub("עכשיו: $daily")
                 Gap()
-                Sub("צבע (מתחלף מהיום והלאה, הימים הקודמים נשארים כמו שהיו)")
-                Row { for (c in listOf("G", "B", "P")) Chip(Points.colorName(c), pr.color == c) { if (c != pr.color) scope.launch { repo.setColor(c); toast(ctx, "עברת ל" + Points.colorName(c)) } } }
-                Sub(colorHelp[pr.color]!!)
+                Row { for (c in listOf("G", "B", "P", "T")) Chip(Points.colorName(c), pr.color == c) { if (c != pr.color) scope.launch { repo.setColor(c); toast(ctx, Points.colorName(c)) } } }
+                Sub(colorHelp[pr.color] ?: "")
+                if (pr.color == "T") {
+                    Gap()
+                    Text("קצב ירידה", fontWeight = FontWeight.SemiBold)
+                    val mode = paceMode
+                    FlowRow {
+                        Chip("חכם", mode == "SMART") { com.elizaidoff.kal.logic.Plan.set(ctx, "SMART"); paceMode = "SMART"; bumpPlan() }
+                        Chip("בשלבים", mode == "STAGED") { com.elizaidoff.kal.logic.Plan.set(ctx, "STAGED"); paceMode = "STAGED"; bumpPlan() }
+                        Chip("קבוע", mode == "FIXED") { com.elizaidoff.kal.logic.Plan.set(ctx, "FIXED"); paceMode = "FIXED"; bumpPlan() }
+                        Chip("שמירה", mode == "MAINTAIN") { com.elizaidoff.kal.logic.Plan.set(ctx, "MAINTAIN"); paceMode = "MAINTAIN"; bumpPlan() }
+                    }
+                    if (mode == "FIXED") FlowRow {
+                        for (k in listOf(0.25, 0.5, 0.75, 1.0)) Chip(fmt1(k) + " ק\"ג", kotlin.math.abs(fixedKg - k) < 0.01) {
+                            com.elizaidoff.kal.logic.Plan.set(ctx, "FIXED", k); fixedKg = k; bumpPlan()
+                        }
+                    }
+                }
                 Gap()
                 DayPicker("יום שקילה", pr.weighDay) { d -> save { it.copy(weighDay = d) } }
                 Gap()
                 DayPicker("תחילת שבוע" + (pr.pendingWeekStartDay?.let { " · ישתנה ל" + Days.dayName(it) + " מהשבוע הבא" } ?: ""), pr.pendingWeekStartDay ?: pr.weekStartDay) { d ->
                     save { it.copy(pendingWeekStartDay = if (d == it.weekStartDay) null else d) }
                 }
+            }
+            SectionCard {
+                Title("תצוגה")
+                RowSB { Text("משקל בפאונד", Modifier.weight(1f)); Switch(pounds, { v -> com.elizaidoff.kal.logic.Plan.setPounds(ctx, v); pounds = v; repo.changed() }) }
+                RowSB { Text("מסך פעולות מהירות בכניסה", Modifier.weight(1f)); Switch(quickOn, { v -> com.elizaidoff.kal.logic.Plan.setQuick(ctx, v); quickOn = v }) }
             }
             SectionCard {
                 Title("תזכורת")
@@ -384,13 +408,12 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
                 }
                 Gap()
                 RowSB {
-                    Column(Modifier.weight(1f)) { Text("לבקש כניסה בפתיחה"); Sub("סיסמה או טביעת אצבע") }
+                    Text("לבקש כניסה בפתיחה", Modifier.weight(1f))
                     Switch(pr.appLock, { v -> authenticate(act, if (v) "הפעלת כניסה" else "ביטול כניסה", { save { it.copy(appLock = v) } }) })
                 }
             }
             SectionCard {
                 Title("בינה מלאכותית")
-                Sub("Gemini ראשי. ספק נוסף (תואם OpenAI) משמש גיבוי כשנגמרת המכסה.")
                 OutlinedTextField(gk, { gk = it.trim() }, Modifier.fillMaxWidth(), label = { Text("מפתח Gemini") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 OutlinedTextField(gm, { gm = it }, Modifier.fillMaxWidth(), label = { Text("מודל Gemini") }, singleLine = true)
                 OutlinedTextField(ok, { ok = it.trim() }, Modifier.fillMaxWidth(), label = { Text("מפתח גיבוי (לא חובה)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
@@ -402,7 +425,6 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
             SectionCard {
                 Title("גיבוי")
                 Sub(if (lastBackup > 0) "גיבוי אחרון: " + java.text.SimpleDateFormat("dd/MM HH:mm").format(java.util.Date(lastBackup)) else "עדיין לא נשמר גיבוי לתיקייה")
-                Sub("גיבוי אוטומטי פעם ביום לתיקייה שתבחר (למשל Google Drive). תמונות פרטיות לא נכללות.")
                 FlowRow {
                     Chip("בחר תיקייה", false) { folder.launch(null) }
                     Chip("גבה עכשיו", false) { scope.launch { val r = withContext(Dispatchers.IO) { Backup.auto(ctx) }; lastBackup = Backup.prefs(ctx).getLong("last", 0); toast(ctx, if (r) "נשמר" else "קודם בחר תיקייה") } }
@@ -473,13 +495,12 @@ fun MealsScreen(repo: Repo, nav: Nav) {
     }
     Column(Modifier.fillMaxSize()) {
         TopBar("ארוחות שמורות", nav)
-        if (meals.isEmpty()) Sub("   שומרים ארוחה מהמסך הראשי: כפתור \"שמור\" ליד ארוחה עם שני פריטים ומעלה.")
         LazyColumn {
             items(meals, key = { it.first.id }) { (m, items) ->
                 SectionCard {
                     RowSB {
                         Column(Modifier.weight(1f)) {
-                            Text((if (m.isShabbat) "🕯 " else "") + m.name, fontWeight = FontWeight.Bold)
+                            Text(m.name, fontWeight = FontWeight.Bold)
                             Sub(items)
                         }
                         TextButton(onClick = {

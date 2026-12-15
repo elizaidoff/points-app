@@ -31,6 +31,9 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -204,24 +207,34 @@ fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int, action: String? = null
     LaunchedEffect(action) {
         if (action == "SCAN") { nav.stack[nav.stack.size - 1] = Scr.Add(day, meal); scan() }
     }
+    var tab by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().imePadding()) {
-        TopBar("הוספה ל" + Repo.mealName(meal) + if (day != Days.today()) " · " + Days.label(day) else "", nav)
+        TopBar(Repo.mealName(meal) + if (day != Days.today()) " · " + Days.label(day) else "", nav)
+        // search bar with barcode and camera, like WW
         OutlinedTextField(
             q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            placeholder = { Text("חיפוש במאכלים שלי") }, singleLine = true
+            placeholder = { Text("חיפוש") }, singleLine = true, shape = RoundedCornerShape(28.dp),
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = {
+                Row {
+                    IconButton(onClick = { scan() }) { Icon(Icons.Filled.QrCodeScanner, "ברקוד", tint = Teal) }
+                    IconButton(onClick = { shoot("LABEL") }) { Icon(Icons.Filled.CameraAlt, "צילום תווית", tint = Teal) }
+                }
+            }
         )
-        FlowRow(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            Chip("▦ ברקוד", false) { scan() }
-            Chip("📷 תווית", false) { shoot("LABEL") }
-            Chip("📦 אריזה", false) { shoot("PACKAGE") }
-            Chip("💬 צ'אט", false) { nav.go(Scr.Chat(day, meal)) }
-            Chip("✍️ ידני", false) { nav.go(Scr.Edit(null, day, meal, Prefill(name = q))) }
-        }
         busy?.let {
             Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); HGap(); Text(it)
             }
         }
+        val tabs = listOf("נפוצים", "אחרונים", "ארוחות", "שלי", "הכל")
+        if (q.isBlank()) androidx.compose.material3.ScrollableTabRow(
+            selectedTabIndex = tab, edgePadding = 12.dp, containerColor = MaterialTheme.colorScheme.background,
+            contentColor = Teal, divider = {}
+        ) {
+            tabs.forEachIndexed { i, tt -> androidx.compose.material3.Tab(selected = tab == i, onClick = { tab = i }, text = { Text(tt) }) }
+        }
+        val r = ranked
         LazyColumn(Modifier.weight(1f)) {
             matches?.let { ms ->
                 if (ms.isNotEmpty()) {
@@ -231,7 +244,7 @@ fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int, action: String? = null
             }
             if (pending.isNotEmpty() && q.isBlank()) {
                 item { SectionCard {
-                    Title("צילומים שממתינים לניתוח (${pending.size})")
+                    Title("ממתינים לניתוח (${pending.size})")
                     for (pp in pending) RowSB {
                         Text(if (pp.kind == "LABEL") "תווית" else "אריזה", Modifier.weight(1f))
                         TextButton(onClick = { scope.launch { repo.dao.deletePending(pp); analyzeLabel(File(pp.file), pp.barcode) } }) { Text("נסה שוב") }
@@ -239,28 +252,42 @@ fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int, action: String? = null
                     }
                 } }
             }
-            if (q.isBlank() && meals.isNotEmpty()) item {
-                FlowRow(Modifier.padding(horizontal = 12.dp)) {
-                    for (m in meals) Chip("🍽 " + m.name, false) {
-                        scope.launch { repo.logSavedMeal(m.id, day, meal, false); toast(ctx, "נרשם: " + m.name); nav.back() }
+            if (r != null) {
+                if (q.isNotBlank()) {
+                    items(found, key = { "s" + it.id }) { f -> FoodRowAuto(repo, f, day, { nav.go(Scr.Log(f.id, day, meal)) }, { quickLog(f) }) }
+                    item {
+                        Row(Modifier.padding(12.dp)) {
+                            TextButton(onClick = { nav.go(Scr.Chat(day, meal)) }) { Text("לשאול בצ'אט") }
+                            TextButton(onClick = { nav.go(Scr.Edit(null, day, meal, Prefill(name = q))) }) { Text("הוספה ידנית") }
+                        }
+                    }
+                } else when (tab) {
+                    2 -> {
+                        items(meals, key = { "ml" + it.id }) { m ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable {
+                                    scope.launch { repo.logSavedMeal(m.id, day, meal, false); toast(ctx, "נרשם: " + m.name); nav.back() }
+                                }.padding(horizontal = 16.dp, vertical = 14.dp)
+                            ) { Text(m.name, fontSize = 16.sp) }
+                        }
+                    }
+                    else -> {
+                        val list = when (tab) {
+                            0 -> r.popular.ifEmpty { r.recent }
+                            1 -> r.recent
+                            3 -> r.all.filter { it.source != "TZ" && it.source != "BASE" }
+                            else -> r.all
+                        }
+                        items(list, key = { "t$tab-" + it.id }) { f -> FoodRowAuto(repo, f, day, { nav.go(Scr.Log(f.id, day, meal)) }, { quickLog(f) }) }
+                        if (tab == 3) item {
+                            Row(Modifier.padding(12.dp)) {
+                                TextButton(onClick = { shoot("PACKAGE") }) { Text("זיהוי אריזה") }
+                                TextButton(onClick = { nav.go(Scr.Chat(day, meal)) }) { Text("צ'אט") }
+                                TextButton(onClick = { nav.go(Scr.Edit(null, day, meal, Prefill())) }) { Text("הוספה ידנית") }
+                            }
+                        }
                     }
                 }
-            }
-            val r = ranked
-            if (r != null) {
-                if (q.isBlank()) {
-                    if (r.popular.isNotEmpty()) { item { Sub("   הכי נפוץ ב" + Repo.mealName(meal)) }
-                        items(r.popular, key = { "p" + it.id }) { f -> FoodRowAuto(repo, f, day, { nav.go(Scr.Log(f.id, day, meal)) }, { quickLog(f) }) } }
-                    if (r.recent.isNotEmpty()) { item { Sub("   אחרונים") }
-                        items(r.recent, key = { "r" + it.id }) { f -> FoodRowAuto(repo, f, day, { nav.go(Scr.Log(f.id, day, meal)) }, { quickLog(f) }) } }
-                    item { Sub("   כל המאכלים") }
-                    items(r.rest, key = { "a" + it.id }) { f -> FoodRowAuto(repo, f, day, { nav.go(Scr.Log(f.id, day, meal)) }, { quickLog(f) }) }
-                } else {
-                    items(found, key = { "s" + it.id }) { f -> FoodRowAuto(repo, f, day, { nav.go(Scr.Log(f.id, day, meal)) }, { quickLog(f) }) }
-                }
-            }
-            if (q.isNotBlank()) item {
-                TextButton(onClick = { nav.go(Scr.Chat(day, meal)) }, modifier = Modifier.padding(12.dp)) { Text("לא מצאת? לשאול בצ'אט על \"$q\"") }
             }
         }
     }
@@ -290,8 +317,6 @@ fun FoodRow(f: Food, pts: Pair<Int, String>?, onOpen: () -> Unit, onQuick: () ->
         Modifier.fillMaxWidth().clickable { onOpen() }.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        FoodIcon(f)
-        HGap(10)
         Column(Modifier.weight(1f)) {
             Text(f.name, fontSize = 16.sp)
             pts?.let { Sub(it.second) }
@@ -356,12 +381,11 @@ fun LogScreen(repo: Repo, nav: Nav, foodId: Long, day: Long, meal: Int, entryId:
         TopBar(if (editing != null) "עריכה" else f.name, nav) { TextButton(onClick = { nav.go(Scr.Edit(f.id, null, null)) }) { Text("פרטי מאכל") } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                FoodIcon(f, 64); HGap(14)
-                Column(Modifier.weight(1f)) {
+                                Column(Modifier.weight(1f)) {
                     Text(f.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Text(if (zero) "0" else p.toString(), fontSize = 48.sp, fontWeight = FontWeight.Black, color = Teal)
                     Sub(if (zero) "ZeroPoint בצבע ${Points.colorName(color)}" else "נקודות · ${n.kcal.roundToInt()} קלוריות · ${n.protein.roundToInt()} ג' חלבון · ${fmt1(n.fiber)} ג' סיבים")
-                    if (f.approx || f.satFat == null || f.fiber == null || f.addedSugar == null) Sub("~ חלק מהערכים משוערים")
+                    
                 }
             }
             Gap(16)
@@ -507,7 +531,6 @@ fun EditFoodScreen(repo: Repo, nav: Nav, s: Scr.Edit) {
             Row { NumField("פחמימות", carb, { carb = it }, Modifier.weight(1f)); HGap(); NumField("סוכרים", sugar, { sugar = it }, Modifier.weight(1f), isError = missingSugar) }
             Row { NumField("שומן", fat, { fat = it }, Modifier.weight(1f)); HGap(); NumField("שומן רווי", sat, { sat = it }, Modifier.weight(1f), isError = missingSat) }
             Row { NumField("סיבים", fib, { fib = it }, Modifier.weight(1f)); HGap(); NumField("סוכר מוסף", added, { added = it }, Modifier.weight(1f)) }
-            Sub("סוכר מוסף: סוכר שהוסיפו (לא מפרי ולא מחלב). אם ריק, כל הסוכר נחשב מוסף.")
             if (missingSat || missingSugar) Text("שדה ריק לא נחשב כאפס. עד שתמלא, האפליקציה מעריכה אותו בזהירות.", fontSize = 12.sp, color = Warm)
             Gap(12)
             Title("גדלים")
@@ -532,7 +555,7 @@ fun EditFoodScreen(repo: Repo, nav: Nav, s: Scr.Edit) {
             Gap(8)
             OutlinedTextField(barcode, { barcode = it.filter { c -> c.isDigit() } }, Modifier.fillMaxWidth(), label = { Text("ברקוד") }, singleLine = true)
             Gap(8)
-            OutlinedButton(onClick = { shoot("PACKAGE") }) { Text(if (photo != null) "✓ יש תמונת אריזה · לצלם שוב" else "📦 צלם את האריזה (לזיהוי ולתמונה)") }
+            OutlinedButton(onClick = { shoot("PACKAGE") }) { Text(if (photo != null) "צילום אריזה מחדש" else "צילום אריזה") }
         }
         Button(
             enabled = valid,
@@ -583,7 +606,7 @@ fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean) {
         if (text.isBlank() && image == null) return
         if (!ai.any) { toast(ctx, "צריך מפתח AI בהגדרות"); return }
         val img = image
-        msgs.add(Msg(true, text.ifBlank { "📷" } + if (img != null && text.isNotBlank()) " 📷" else ""))
+        msgs.add(Msg(true, text.ifBlank { "תמונה" }))
         input = ""; image = null
         val history = msgs.dropLast(1).filter { it.result == null }.takeLast(6).map { (if (it.fromUser) "משתמש" else "עוזר") to it.text }
         scope.launch {
@@ -598,12 +621,12 @@ fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean) {
         }
     }
 
-    Column(Modifier.fillMaxSize().imePadding().background(Color(0xFFF3F4F8))) {
+    Column(Modifier.fillMaxSize().imePadding().background(MaterialTheme.colorScheme.background)) {
         // WW-style coach chat header
         Row(Modifier.fillMaxWidth().background(Navy).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "חזרה", tint = Color.White) }
             Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White), contentAlignment = Alignment.Center) {
-                Text("🥗", fontSize = 20.sp)
+                Ic(Icons.Filled.SupportAgent, Teal, 24)
             }
             HGap(10)
             Column(Modifier.weight(1f)) {
@@ -615,7 +638,7 @@ fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean) {
             item { Gap(8) }
             items(msgs) { m ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (m.fromUser) Arrangement.Start else Arrangement.End, verticalAlignment = Alignment.Bottom) {
-                    if (!m.fromUser) Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Sky), contentAlignment = Alignment.Center) { Text("🥗", fontSize = 13.sp) }
+                    if (!m.fromUser) Box(Modifier.size(28.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Sky), contentAlignment = Alignment.Center) { Ic(Icons.Filled.SupportAgent, Teal, 16) }
                     if (!m.fromUser) HGap(6)
                     Column(
                         Modifier.widthIn(max = 300.dp)
@@ -630,7 +653,7 @@ fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean) {
             }
             if (busy) item { Row(Modifier.padding(8.dp)) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); HGap(); Sub("מקליד…") } }
         }
-        if (image != null) Sub("   📷 תמונה מצורפת")
+        if (image != null) Sub("   תמונה מצורפת")
         Row(Modifier.fillMaxWidth().background(Color.White).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { val (f, u) = camFile(ctx); pendingCam = f; cam.launch(u) }) {
                 Icon(Icons.Filled.CameraAlt, "תמונה", tint = if (image != null) Teal else Soft)
@@ -669,10 +692,10 @@ private fun EstimateCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, mea
     var done by remember { mutableStateOf(false) }
     Gap(8)
     Column(Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp)) {
-        Text(r.icon + " " + r.name, fontWeight = FontWeight.Bold)
+        Text(r.name, fontWeight = FontWeight.Bold)
         rows.forEachIndexed { idx, (i, z, p) ->
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(i.icon + " " + i.name, fontSize = 14.sp); Sub(i.amount + if (z) " · ZeroPoint" else "") }
+                Column(Modifier.weight(1f)) { Text(i.name, fontSize = 14.sp); Sub(i.amount + if (z) " · ZeroPoint" else "") }
                 OutlinedTextField(
                     gramsEdit[idx], { v -> gramsEdit[idx] = v.filter { ch -> ch.isDigit() || ch == '.' } },
                     Modifier.width(84.dp), singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
@@ -684,7 +707,7 @@ private fun EstimateCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, mea
             }
         }
         Text("$total נקודות", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Teal)
-        Sub("ביטחון " + r.confidence + " · אפשר לשנות גרמים לפני שמתעדים")
+        Sub("ביטחון " + r.confidence)
         if (!done && rows.isNotEmpty()) Row {
             Button(onClick = {
                 scope.launch {

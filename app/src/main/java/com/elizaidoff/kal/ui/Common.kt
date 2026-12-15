@@ -52,16 +52,17 @@ import com.elizaidoff.kal.logic.Bus
 import java.io.File
 
 // WW-like palette: royal blue accent, deep navy header
-val Teal = Color(0xFF2F4FE0)
-val TealLight = Color(0xFF8EA2FF)
-val Navy = Color(0xFF13137A)
-val Sky = Color(0xFFDDE4FF)
+// light, blue-only palette (no grey, no dark navy)
+val Teal = Color(0xFF2563EB)        // accent blue: buttons, ring, links
+val TealLight = Color(0xFF93C5FD)
+val Navy = Color(0xFF4F8BF7)        // header card: light blue
+val Sky = Color(0xFFE6F0FF)         // soft tiles
 val Warm = Color(0xFFF59E0B)
 val Soft = Color(0xFF6B7280)
 
 private val Light: ColorScheme = lightColorScheme(
     primary = Teal, onPrimary = Color.White, secondary = TealLight, tertiary = Warm,
-    background = Color(0xFFF3F4F8), surface = Color.White, surfaceVariant = Color(0xFFEEF1FA)
+    background = Color(0xFFF5F9FF), surface = Color.White, surfaceVariant = Color(0xFFEAF2FF)
 )
 private val Dark: ColorScheme = darkColorScheme(
     primary = TealLight, onPrimary = Color.Black, secondary = Teal, tertiary = Warm
@@ -178,3 +179,9 @@ fun fmt1(d: Double): String = if (d == d.toLong().toDouble()) d.toLong().toStrin
 
 @Suppress("unused")
 private val keepBorder = BorderStroke(1.dp, Color.Transparent)
+
+
+/** Thin outlined icon in one colour. */
+@Composable
+fun Ic(v: androidx.compose.ui.graphics.vector.ImageVector, tint: Color = Teal, size: Int = 22) =
+    androidx.compose.material3.Icon(v, null, tint = tint, modifier = Modifier.size(size.dp))

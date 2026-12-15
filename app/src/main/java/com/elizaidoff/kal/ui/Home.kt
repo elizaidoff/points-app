@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -83,7 +84,7 @@ fun HomeScreen(repo: Repo, nav: Nav) {
                         Text(dateTitle(nav.day), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Icon(if (showWeek) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, "בחירת יום", tint = Color.White)
                     }
-                    Text(if (streak > 0) "🔥$streak" else "🔥", color = Color.White, fontSize = 15.sp, modifier = Modifier.padding(horizontal = 6.dp))
+                    Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) { Ic(Icons.Outlined.LocalFireDepartment, Color.White, 18); Text(streak.toString(), color = Color.White, fontSize = 15.sp) }
                 }
                 if (showWeek) WeekStrip(w, nav.day, today, lastAllowed) { nav.day = it; showWeek = false }
                 Gap(4)
@@ -257,7 +258,7 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
         Column {
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("💧", fontSize = 26.sp); HGap(10)
+                    Ic(Icons.Outlined.WaterDrop, Teal, 26); HGap(10)
                     Column(Modifier.weight(1f)) { Text("מים", fontWeight = FontWeight.Bold, fontSize = 17.sp); Sub("$water כוסות") }
                     OutlinedIconButton(onClick = { water = maxOf(0, water - 1); Water.set(ctx, day, water) }) { Icon(Icons.Filled.Remove, "פחות") }
                     HGap()
@@ -268,12 +269,12 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
         Column {
             Text("ערכים תזונתיים היום", Modifier.padding(20.dp, 10.dp, 20.dp, 4.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Row(Modifier.padding(horizontal = 12.dp)) {
-                Nutrient("🍗", "חלבון", "${logs.sumOf { it.protein }.toInt()} ג׳", Modifier.weight(1f))
-                Nutrient("🔥", "קלוריות", "${logs.sumOf { it.kcal }.toInt()}", Modifier.weight(1f))
+                Nutrient(Icons.Outlined.EggAlt, "חלבון", "${logs.sumOf { it.protein }.toInt()} ג׳", Modifier.weight(1f))
+                Nutrient(Icons.Outlined.LocalFireDepartment, "קלוריות", "${logs.sumOf { it.kcal }.toInt()}", Modifier.weight(1f))
             }
             Row(Modifier.padding(horizontal = 12.dp)) {
-                Nutrient("🍬", "סוכר", "${logs.sumOf { it.sugar }.toInt()} ג׳", Modifier.weight(1f))
-                Nutrient("🧈", "שומן רווי", "${logs.sumOf { it.satFat }.toInt()} ג׳", Modifier.weight(1f))
+                Nutrient(Icons.Outlined.Cookie, "סוכר", "${logs.sumOf { it.sugar }.toInt()} ג׳", Modifier.weight(1f))
+                Nutrient(Icons.Outlined.OilBarrel, "שומן רווי", "${logs.sumOf { it.satFat }.toInt()} ג׳", Modifier.weight(1f))
             }
             Gap(20)
         }
@@ -286,10 +287,10 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
 }
 
 @Composable
-private fun Nutrient(icon: String, label: String, v: String, modifier: Modifier) {
+private fun Nutrient(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, v: String, modifier: Modifier) {
     Card(modifier.padding(4.dp), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(14.dp)) {
-            Box(Modifier.size(36.dp).clip(CircleShape).background(Sky), contentAlignment = Alignment.Center) { Text(icon) }
+            Box(Modifier.size(36.dp).clip(CircleShape).background(Sky), contentAlignment = Alignment.Center) { Ic(icon, Teal, 20) }
             Gap(6); Text(label, fontSize = 12.sp, color = Soft); Text(v, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
     }
@@ -308,9 +309,9 @@ private fun WeightTab(repo: Repo, p: Profile) {
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Sub("משקל נוכחי"); Text(fmt1(cur) + " ק\"ג", fontSize = 34.sp, fontWeight = FontWeight.Black, color = Navy)
+                        Sub("משקל נוכחי"); Text(com.elizaidoff.kal.logic.Plan.show(LocalContext.current, cur), fontSize = 34.sp, fontWeight = FontWeight.Black, color = Navy)
                         val lost = p.startWeightKg - cur
-                        Sub((if (lost >= 0) "ירדת " else "עלית ") + fmt1(kotlin.math.abs(lost)) + " ק\"ג · יעד " + fmt1(p.goalWeightKg))
+                        Sub((if (lost >= 0) "ירדת " else "עלית ") + com.elizaidoff.kal.logic.Plan.show(LocalContext.current, kotlin.math.abs(lost)) + " · יעד " + com.elizaidoff.kal.logic.Plan.show(LocalContext.current, p.goalWeightKg))
                     }
                     Button(onClick = { dlg = true }, shape = RoundedCornerShape(50)) { Text("הזן משקל") }
                 }
@@ -321,7 +322,7 @@ private fun WeightTab(repo: Repo, p: Profile) {
         Column {
             SectionCard {
                 Title("שקילות")
-                for (x in ws.reversed()) RowSB { Text(dateTitle(x.day)); Text(fmt1(x.kg) + " ק\"ג", fontWeight = FontWeight.Bold) }
+                for (x in ws.reversed()) RowSB { Text(dateTitle(x.day)); Text(com.elizaidoff.kal.logic.Plan.show(LocalContext.current, x.kg), fontWeight = FontWeight.Bold) }
             }
             Gap(20)
         }
@@ -369,7 +370,7 @@ private fun ActivityTab(repo: Repo, nav: Nav, w: WeekCalc) {
             SectionCard {
                 Title("מקורות")
                 Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text("צעדים"); Sub("${maxOf(0, dstate.steps - covered)} צעדים (בלי ההליכות שרשמת)") }
+                    Column(Modifier.weight(1f)) { Text("צעדים"); Sub("${maxOf(0, dstate.steps - covered)}") }
                     PlusBadge(stepPts)
                 }
                 for (a in acts) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -424,7 +425,7 @@ private fun PlusBadge(p: Int) {
 fun WeightChart(all: List<Weight>, p: Profile) {
     val pts = (listOf(Weight(p.createdDay, p.startWeightKg)) + all.filter { Days.dow(it.day) == p.weighDay && it.day > p.createdDay })
         .sortedBy { it.day }
-    if (pts.size < 2) { Sub("הגרף מציג את השקילות של יום ${Days.dayName(p.weighDay)}. הוא יופיע אחרי השקילה הבאה."); return }
+    if (pts.size < 2) return
     androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(170.dp)) {
         val minD = pts.first().day.toFloat(); val maxD = maxOf(pts.last().day.toFloat(), minD + 1)
         val minK = minOf(pts.minOf { it.kg }, p.goalWeightKg) - 1; val maxK = pts.maxOf { it.kg } + 1
@@ -435,7 +436,7 @@ fun WeightChart(all: List<Weight>, p: Profile) {
         for (i in 1 until pts.size) drawLine(Teal, androidx.compose.ui.geometry.Offset(x(pts[i - 1].day), y(pts[i - 1].kg)), androidx.compose.ui.geometry.Offset(x(pts[i].day), y(pts[i].kg)), 5f)
         for (q in pts) drawCircle(Navy, 7f, androidx.compose.ui.geometry.Offset(x(q.day), y(q.kg)))
     }
-    Sub("שקילות של יום ${Days.dayName(p.weighDay)} · הקו המקווקו הוא היעד")
+    
 }
 
 // =============================== BOTTOM BAR ===============================
@@ -505,8 +506,6 @@ fun StepsDialog(current: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
         title = { Text("צעדים היום") },
         text = {
             Column {
-                Sub("סך הצעדים מהשעון. הליכות שרשמת בנפרד יורדות מהסך, כך שאין כפילות.")
-                Gap()
                 NumField("צעדים", v, { v = it.filter { c -> c.isDigit() } })
             }
         },
@@ -525,8 +524,6 @@ fun ActivityDialog(onDismiss: () -> Unit, onSave: (String, Int, String) -> Unit)
         title = { Text("פעילות") },
         text = {
             Column {
-                Sub("הליכה רגילה כבר נספרת בצעדים. כדאי לרשום הליכה רק אם הייתה מהירה, או פעילות שאין בה צעדים.")
-                Gap()
                 Row { for (tp in listOf("WALK", "BRISK")) Chip(Points.activityName(tp), type == tp) { type = tp } }
                 Row { for (tp in listOf("LIGHT", "MODERATE", "HARD")) Chip(Points.activityName(tp), type == tp) { type = tp } }
                 Gap()
@@ -586,11 +583,14 @@ fun WeighDialog(repo: Repo, day: Long, onDone: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDone,
         title = { Text("שקילה") },
-        text = { NumField("משקל בק\"ג", kg, { kg = it }) },
+        text = { NumField("משקל (ק\"ג או פאונד)", kg, { kg = it }) },
         confirmButton = {
             TextButton(onClick = {
-                val v = num(kg) ?: return@TextButton
-                scope.launch { repo.saveWeight(day, v, null); onDone() }
+                scope.launch {
+                    val last = repo.dao.weights().lastOrNull()?.kg ?: repo.profile().startWeightKg
+                    val v = com.elizaidoff.kal.logic.Plan.parse(kg, last) ?: return@launch
+                    repo.saveWeight(day, v, null); onDone()
+                }
             }) { Text("שמור") }
         },
         dismissButton = { TextButton(onClick = onDone) { Text("ביטול") } }

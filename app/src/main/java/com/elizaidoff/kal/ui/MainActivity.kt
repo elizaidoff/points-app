@@ -86,7 +86,7 @@ class Nav {
 class MainActivity : FragmentActivity() {
     private var unlocked by mutableStateOf(false)
     private var lockOn by mutableStateOf(false)
-    private var quick by mutableStateOf(true)
+    private var quick by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,6 +107,7 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         stoppedAt = System.currentTimeMillis()
+        com.elizaidoff.kal.logic.Plan.setLastClose(this)
     }
 
     private var stoppedAt = 0L
@@ -114,7 +115,10 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         // back after a real break (not just a camera or file picker): show the quick screen again
-        if (stoppedAt > 0 && System.currentTimeMillis() - stoppedAt > 60_000) { quick = true; if (lockOn) unlocked = false }
+        val away = System.currentTimeMillis() - com.elizaidoff.kal.logic.Plan.lastClose(this)
+        // quick screen only after a real break (3 hours), and only if it is on
+        if (com.elizaidoff.kal.logic.Plan.quickOn(this) && away > 3 * 3600_000L) quick = true
+        if (stoppedAt > 0 && System.currentTimeMillis() - stoppedAt > 60_000 && lockOn) unlocked = false
     }
 
     @Composable
@@ -188,7 +192,7 @@ class MainActivity : FragmentActivity() {
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Navy)) { Text("כניסה") }
                 Gap()
             }
-            TextButton(onClick = { authenticate(this@MainActivity, "כניסה לקל", onOk) }) { Text("👆 כניסה בטביעת אצבע", color = Color.White, fontSize = 16.sp) }
+            TextButton(onClick = { authenticate(this@MainActivity, "כניסה לקל", onOk) }) { Text("כניסה בטביעת אצבע", color = Color.White, fontSize = 16.sp) }
         }
     }
 

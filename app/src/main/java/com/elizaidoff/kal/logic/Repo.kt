@@ -32,6 +32,11 @@ class Repo(private val ctx: Context) {
 
     fun age(p: Profile): Int = LocalDate.now().year - p.birthYear
 
+    /** Daily points for a day: WW table for green/blue/purple, body + pace for תכלת. */
+    fun dailyFor(p: Profile, day: Long, kg: Double, color: String): Int =
+        if (color == "T") Plan.tcheletDaily(p.male, age(p), p.heightCm, kg, Plan.paceKg(ctx, day, kg, p.goalWeightKg))
+        else Points.budget(p.male, age(p), p.heightCm, kg, color).daily
+
     /** Weight that applies on [day]: the last weigh-in on or before it. */
     suspend fun weightOn(p: Profile, day: Long): Double =
         dao.weights().lastOrNull { it.day <= day }?.kg ?: p.startWeightKg
@@ -60,36 +65,10 @@ class Repo(private val ctx: Context) {
      * reach a whole point more than that (0.5 + 0.5 coffee = 1), the extra point goes on the latest entry.
      */
     suspend fun normalize(day: Long, meal: Int, foodId: Long?) {
-        val group = dao.logs(day).filter { it.meal == meal && (foodId == null || it.foodId == foodId) }
-        val byFood = if (foodId == null) group.groupBy { it.foodId ?: -it.id } else mapOf(foodId to group)
-        for ((_, g0) in byFood) {
-            val g = g0.sortedBy { it.createdAt }
-            val base = g.map { if (it.zero) 0 else Points.round75(it.raw ?: Points.raw(nutrOf(it))) }
-            val sumRaw = g.filter { !it.zero }.sumOf { it.raw ?: Points.raw(nutrOf(it)) }
-            val total = maxOf(base.sum(), kotlin.math.floor(sumRaw + 1e-9).toInt())
-            g.forEachIndexed { i, e ->
-                val want = base[i] + if (i == g.lastIndex) total - base.sum() else 0
-                if (e.points != want) dao.updateLog(e.copy(points = want))
-            }
+        for (e in dao.logs(day).filter { it.meal == meal }) {
+            val want = if (e.zero) 0 else Points.round75(e.raw ?: Points.raw(nutrOf(e)))
+            if (e.points != want) dao.updateLog(e.copy(points = want))
         }
-    }
-
-    /** Fill in fiber / added sugar for the user's own foods with the AI. Returns true if something changed. */
-    suspend fun enrichFoods(): Boolean {
-        val ai = com.elizaidoff.kal.ai.AiSettings(ctx)
-        if (!ai.any) return false
-        val todo = dao.allFoods().filter { it.source != "TZ" && (it.fiber == null || it.addedSugar == null) }
-        if (todo.isEmpty()) return false
-        var any = false
-        for (chunk in todo.chunked(40)) {
-            val res = com.elizaidoff.kal.ai.Ai.enrich(ai, chunk)
-            for (f in chunk) {
-                val (fb, ad) = res[f.id] ?: continue
-                dao.updateFood(f.copy(fiber = f.fiber ?: fb, addedSugar = f.addedSugar ?: minOf(ad, f.sugar ?: ad)))
-                any = true
-            }
-        }
-        return any
     }
 
     /** Re-evaluate every log from its food (new formula, colors, rounding). */
@@ -133,9 +112,9 @@ class Repo(private val ctx: Context) {
         val ws = Days.weekStart(day, p.weekStartDay)
         val kg = weightOn(p, day)
         val color = colorOn(p, day)
-        val b = Points.budget(p.male, age(p), p.heightCm, kg, color)
-        if (dao.weekRule(ws) == null) dao.saveWeekRule(WeekRule(ws, b.daily, b.weekly, color, kg))
-        return WeekRule(ws, b.daily, b.weekly, color, kg)
+        val daily = dailyFor(p, day, kg, color)
+        if (dao.weekRule(ws) == null) dao.saveWeekRule(WeekRule(ws, daily, 35, color, kg))
+        return WeekRule(ws, daily, 35, color, kg)
     }
 
     fun isZero(food: Food?, color: String) = food != null && food.zero.contains(color)
@@ -346,10 +325,15 @@ class Repo(private val ctx: Context) {
         val activity = mutableMapOf<Long, Int>()
         for (d in ws..ws + 6) {
             val kg = weightOn(p, d)
-            dailyByDay[d] = Points.budget(p.male, age(p), p.heightCm, kg, colorOn(p, d)).daily
+            dailyByDay[d] = dailyFor(p, d, kg, colorOn(p, d))
             val dl = logs.filter { it.day == d }
             val st = days[d]
-            used[d] = if (dl.isEmpty() && st?.estimate != null) st.estimatePoints else dl.sumOf { it.points }
+            used[d] = if (dl.isEmpty() && st?.estimate != null) st.estimatePoints else {
+                // behind the scenes: the day's exact total, rounded once – used only if it is lower
+                val shown = dl.sumOf { it.points }
+                val exact = Points.round75(dl.filter { !it.zero }.sumOf { it.raw ?: Points.raw(nutrOf(it)) })
+                minOf(shown, exact)
+            }
             if (dl.isNotEmpty() || st?.closed == true || st?.estimate != null) documented += d
             val a = acts.filter { it.day == d }
             activity[d] = a.sumOf { Points.activityPoints(it.type, it.minutes, kg) } +

@@ -20,6 +20,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.SwipeLeft
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DirectionsWalk
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,14 +124,13 @@ fun QuickSheet(repo: Repo, nav: Nav, onDismiss: () -> Unit) {
 
             // time-dependent prompts first
             val m = missed
-            if (m != null) Big("📝 ${Days.label(m)} לא תועד") { leave() }
-            if (Days.dow(today) == pr.weighDay && !weighed && hour < 13) Big("⚖️ יום שקילה, להזין משקל") { weighDialog = true }
-            if (hour >= 18 && steps == 0) Big("👟 להזין צעדים מהשעון") { stepsDialog = true }
+            if (m != null) Big("${Days.label(m)} לא תועד") { leave() }
+            if (Days.dow(today) == pr.weighDay && !weighed && hour < 13) Big("יום שקילה") { weighDialog = true }
+            if (hour >= 18 && steps == 0) Big("צעדים של היום") { stepsDialog = true }
 
             Title("מה אכלת ל" + Repo.mealName(meal) + "?")
-            Sub("לחיצה רושמת מיד, כמו בפעם הקודמת")
             FlowRow {
-                for (f in foods) Chip((f.icon.ifBlank { "🍽️" }) + " " + f.name, false) {
+                for (f in foods) Chip(f.name, false) {
                     scope.launch {
                         val last = repo.lastUse(f.id)
                         if (last != null) repo.relog(last, today, meal) else {
@@ -136,19 +140,19 @@ fun QuickSheet(repo: Repo, nav: Nav, onDismiss: () -> Unit) {
                         toast(ctx, "נרשם: " + f.name)
                     }
                 }
-                for (sm in meals) Chip("🍽 " + sm.name, false) {
+                for (sm in meals) Chip(sm.name, false) {
                     scope.launch { repo.logSavedMeal(sm.id, today, meal, false); toast(ctx, "נרשם: " + sm.name) }
                 }
             }
             Gap(12)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Tile("➕", "הוספה", Modifier.weight(1f)) { leave(Scr.Add(today, meal)) }
-                Tile("💬", "צ'אט", Modifier.weight(1f)) { leave(Scr.Chat(today, meal)) }
-                Tile("👟", "צעדים", Modifier.weight(1f)) { stepsDialog = true }
+                Tile(Icons.Filled.Add, "הוספה", Modifier.weight(1f)) { leave(Scr.Add(today, meal)) }
+                Tile(Icons.Outlined.ChatBubbleOutline, "צ'אט", Modifier.weight(1f)) { leave(Scr.Chat(today, meal)) }
+                Tile(Icons.Outlined.DirectionsWalk, "צעדים", Modifier.weight(1f)) { stepsDialog = true }
             }
             Gap(24)
             Box(Modifier.fillMaxWidth().clickable { onDismiss() }, contentAlignment = Alignment.Center) {
-                Sub("⇆ החלק לכל כיוון למסך הראשי")
+                Ic(Icons.Filled.SwipeLeft, Soft, 22)
             }
         }
     }
@@ -165,12 +169,12 @@ private fun Big(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Tile(icon: String, label: String, modifier: Modifier, onClick: () -> Unit) {
+private fun Tile(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
     Column(
         modifier.clip(RoundedCornerShape(16.dp)).background(Teal).clickable { onClick() }.padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(icon, fontSize = 24.sp)
+        Ic(icon, Color.White, 26)
         Text(label, color = Color.White, fontWeight = FontWeight.Bold)
     }
 }

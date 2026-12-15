@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +27,7 @@ import kotlin.math.floor
 
 @Composable
 fun ProgressScreen(repo: Repo, nav: Nav) {
+    val ctxp = androidx.compose.ui.platform.LocalContext.current
     val t = tick()
     var p by remember { mutableStateOf<Profile?>(null) }
     var ws by remember { mutableStateOf<List<Weight>>(emptyList()) }
@@ -56,9 +59,9 @@ fun ProgressScreen(repo: Repo, nav: Nav) {
                     Gap(10)
                     val weighed = ws.any { it.day in wk.weekStart..wk.weekStart + 6 }
                     Row {
-                        WeekTile("🍽", "תיעוד אוכל", "${wk.documented.size}/7 ימים", Modifier.weight(1f))
-                        WeekTile("⚖️", "שקילה שבועית", if (weighed) "1/1" else "0/1", Modifier.weight(1f))
-                        WeekTile("👟", "צעדים", if (steps >= 1000) fmt1(steps / 1000.0) + "K" else "$steps", Modifier.weight(1f))
+                        WeekTile(Icons.Outlined.Restaurant, "תיעוד אוכל", "${wk.documented.size}/7 ימים", Modifier.weight(1f))
+                        WeekTile(Icons.Outlined.MonitorWeight, "שקילה שבועית", if (weighed) "1/1" else "0/1", Modifier.weight(1f))
+                        WeekTile(Icons.Outlined.DirectionsWalk, "צעדים", if (steps >= 1000) fmt1(steps / 1000.0) + "K" else "$steps", Modifier.weight(1f))
                     }
                 }
             }
@@ -86,8 +89,6 @@ fun ProgressScreen(repo: Repo, nav: Nav) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Dot(true, true); Sub(" בתקציב   "); Dot(true, false); Sub(" מחוץ לתקציב   "); Dot(false, false); Sub(" לא תועד")
                     }
-                    Gap(6)
-                    Sub("נשארו ${wk.todayLeft} היום + ${wk.bankLeft} שבועיים")
                 }
             }
             item {
@@ -97,25 +98,27 @@ fun ProgressScreen(repo: Repo, nav: Nav) {
                         TextButton(onClick = { weigh = true }) { Text("הזן משקל") }
                     }
                     Row {
-                        Stat("התחלה", fmt1(pr.startWeightKg), Modifier.weight(1f)); Stat("עכשיו", fmt1(cur), Modifier.weight(1f))
-                        Stat(if (lost >= 0) "ירדת" else "עלית", fmt1(kotlin.math.abs(lost)), Modifier.weight(1f)); Stat("יעד", fmt1(pr.goalWeightKg), Modifier.weight(1f))
+                        val ctxu = androidx.compose.ui.platform.LocalContext.current
+                        fun u(kg: Double) = fmt1(if (com.elizaidoff.kal.logic.Plan.pounds(ctxu)) kg * com.elizaidoff.kal.logic.Plan.LB else kg)
+                        Stat("התחלה", u(pr.startWeightKg), Modifier.weight(1f)); Stat("עכשיו", u(cur), Modifier.weight(1f))
+                        Stat(if (lost >= 0) "ירדת" else "עלית", u(kotlin.math.abs(lost)), Modifier.weight(1f)); Stat("יעד", u(pr.goalWeightKg), Modifier.weight(1f))
                     }
                     Gap(10)
                     WeightChart(ws, pr)
                     val left = cur - pr.goalWeightKg
                     Gap(6)
-                    if (left > 0) Sub("בקצב של חצי עד קילו בשבוע: עוד בערך ${ceil(left / 0.9).toInt()}–${ceil(left / 0.5).toInt()} שבועות ליעד.")
-                    else Text("הגעת ליעד! 🎉", color = Teal, fontWeight = FontWeight.Bold)
+                    if (left > 0) Sub("עוד בערך ${ceil(left / 0.9).toInt()}–${ceil(left / 0.5).toInt()} שבועות ליעד.")
+                    else Text("הגעת ליעד", color = Teal, fontWeight = FontWeight.Bold)
                 }
             }
             item {
                 SectionCard {
                     Title("הישגים")
                     Gap(4)
-                    Text("🔥 רצף תיעוד: $streak ימים")
+                    Text("רצף תיעוד: $streak ימים")
                     val n = floor(maxOf(0.0, lost) / 2).toInt()
-                    if (n > 0) Text("🏅 " + (1..n).joinToString(" · ") { "${it * 2} ק\"ג" }) else Sub("כל 2 ק\"ג מקבלים כאן אות.")
-                    if (lost >= pr.startWeightKg * 0.05) Text("⭐ ירדת 5% ממשקל ההתחלה")
+                    if (n > 0) Text("אבני דרך: " + (1..n).joinToString(" · ") { com.elizaidoff.kal.logic.Plan.show(ctxp, it * 2.0) })
+                    if (lost >= pr.startWeightKg * 0.05) Text("ירדת 5% ממשקל ההתחלה")
                 }
             }
             item {
@@ -134,9 +137,9 @@ fun ProgressScreen(repo: Repo, nav: Nav) {
 }
 
 @Composable
-private fun WeekTile(icon: String, label: String, v: String, modifier: Modifier) {
+private fun WeekTile(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, v: String, modifier: Modifier) {
     Column(modifier.padding(4.dp).clip(RoundedCornerShape(16.dp)).background(Sky).padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(icon, fontSize = 22.sp); Text(v, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Navy); Text(label, fontSize = 11.sp, color = Soft)
+        Ic(icon, Teal, 22); Text(v, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Navy); Text(label, fontSize = 11.sp, color = Soft)
     }
 }
 

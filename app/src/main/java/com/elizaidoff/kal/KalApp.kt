@@ -22,9 +22,9 @@ class KalApp : Application() {
             val repo = Repo(this@KalApp)
             // foods saved before fiber / added sugar existed: ask the AI once (retried on later launches if it fails)
             val enriched = try { repo.enrichFoods() } catch (_: Exception) { false }
-            if (enriched || up.getBoolean("recompute_all", false)) {
+            if (enriched || up.getBoolean("recompute_all", false) || up.getInt("points", 0) < 4) {
                 repo.recomputeAll()
-                up.edit().putBoolean("recompute_all", false).putBoolean("recompute_zero", false).putInt("points", 3).apply()
+                up.edit().putBoolean("recompute_all", false).putBoolean("recompute_zero", false).putInt("points", 4).apply()
             }
             Bus.bump()
         }
