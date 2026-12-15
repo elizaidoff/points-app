@@ -250,15 +250,6 @@ interface KalDao {
     }
 }
 
-@Database(
-    entities = [
-        Profile::class, Food::class, Serving::class, OptionGroup::class, OptionChoice::class,
-        LogEntry::class, DayState::class, Activity::class, Weight::class, WeekRule::class,
-        SavedMeal::class, SavedMealItem::class, PendingPhoto::class
-    ],
-    version = 2,
-    exportSchema = true
-)
 val M1_2 = object : androidx.room.migration.Migration(1, 2) {
     override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE Food ADD COLUMN fiber REAL")
@@ -269,6 +260,15 @@ val M1_2 = object : androidx.room.migration.Migration(1, 2) {
     }
 }
 
+@Database(
+    entities = [
+        Profile::class, Food::class, Serving::class, OptionGroup::class, OptionChoice::class,
+        LogEntry::class, DayState::class, Activity::class, Weight::class, WeekRule::class,
+        SavedMeal::class, SavedMealItem::class, PendingPhoto::class
+    ],
+    version = 2,
+    exportSchema = true
+)
 abstract class KalDb : RoomDatabase() {
     abstract fun dao(): KalDao
 
