@@ -137,7 +137,7 @@ object Backup {
             .put("kcal", f.kcal).put("protein", f.protein).put("carbs", f.carbs).put("sugar", f.sugar ?: JSONObject.NULL)
             .put("fat", f.fat).put("satFat", f.satFat ?: JSONObject.NULL).put("zero", f.zero).put("source", f.source)
             .put("approx", f.approx).put("hidden", f.hidden).put("icon", f.icon)
-            .put("fiber", f.fiber ?: JSONObject.NULL).put("addedSugar", f.addedSugar ?: JSONObject.NULL) })
+            .put("fiber", f.fiber ?: JSONObject.NULL).put("addedSugar", f.addedSugar ?: JSONObject.NULL).put("alcohol", f.alcohol ?: JSONObject.NULL) })
         o.put("servings", arr(d.allServings()) { s -> JSONObject().put("id", s.id).put("foodId", s.foodId).put("label", s.label).put("grams", s.grams).put("sort", s.sort) })
         o.put("groups", arr(d.allGroups()) { g -> JSONObject().put("id", g.id).put("foodId", g.foodId).put("name", g.name).put("sort", g.sort) })
         o.put("choices", arr(d.allChoices()) { c -> JSONObject().put("id", c.id).put("groupId", c.groupId).put("label", c.label).put("kcal", c.kcal)
@@ -146,11 +146,13 @@ object Backup {
             .put("name", e.name).put("amountLabel", e.amountLabel).put("grams", e.grams).put("servingId", e.servingId).put("qty", e.qty)
             .put("choiceIds", e.choiceIds).put("choicesLabel", e.choicesLabel).put("kcal", e.kcal).put("protein", e.protein)
             .put("sugar", e.sugar).put("satFat", e.satFat).put("points", e.points).put("zero", e.zero).put("approx", e.approx).put("createdAt", e.createdAt)
-            .put("fiber", e.fiber ?: JSONObject.NULL).put("addedSugar", e.addedSugar ?: JSONObject.NULL).put("raw", e.raw ?: JSONObject.NULL) })
+            .put("fiber", e.fiber ?: JSONObject.NULL).put("addedSugar", e.addedSugar ?: JSONObject.NULL).put("raw", e.raw ?: JSONObject.NULL)
+            .put("carbs", e.carbs ?: JSONObject.NULL).put("fat", e.fat ?: JSONObject.NULL).put("alcohol", e.alcohol ?: JSONObject.NULL) })
         o.put("days", arr(d.allDays()) { s -> JSONObject().put("day", s.day).put("closed", s.closed).put("estimate", s.estimate ?: JSONObject.NULL)
-            .put("estimatePoints", s.estimatePoints).put("holiday", s.holiday).put("steps", s.steps) })
+            .put("estimatePoints", s.estimatePoints).put("holiday", s.holiday).put("steps", s.steps).put("stepsManual", s.stepsManual == true) })
         o.put("activities", arr(d.allActivities()) { a -> JSONObject().put("id", a.id).put("day", a.day).put("type", a.type).put("minutes", a.minutes)
-            .put("label", a.label).put("points", a.points).put("stepsCovered", a.stepsCovered) })
+            .put("label", a.label).put("points", a.points).put("stepsCovered", a.stepsCovered)
+            .put("intensity", a.intensity ?: 1).put("kcal", a.kcal ?: JSONObject.NULL).put("source", a.source ?: "MANUAL").put("extId", a.extId ?: JSONObject.NULL) })
         o.put("weights", arr(d.weights()) { w -> JSONObject().put("day", w.day).put("kg", w.kg) })
         o.put("rules", arr(d.weekRules()) { r -> JSONObject().put("weekStart", r.weekStart).put("daily", r.dailyPoints).put("weekly", r.weeklyPoints)
             .put("color", r.color).put("kg", r.weightUsed) })
@@ -183,7 +185,7 @@ object Backup {
             profile,
             list(o.optJSONArray("foods")) { Food(it.getLong("id"), it.getString("name"), if (it.isNull("barcode")) null else it.getString("barcode"),
                 it.getDouble("kcal"), it.getDouble("protein"), it.getDouble("carbs"), it.dn("sugar"), it.getDouble("fat"), it.dn("satFat"),
-                it.optString("zero"), it.optString("source", "MANUAL"), it.optBoolean("approx"), null, it.optBoolean("hidden")).copy(icon = it.optString("icon"), fiber = it.dn("fiber"), addedSugar = it.dn("addedSugar")) },
+                it.optString("zero"), it.optString("source", "MANUAL"), it.optBoolean("approx"), null, it.optBoolean("hidden")).copy(icon = it.optString("icon"), fiber = it.dn("fiber"), addedSugar = it.dn("addedSugar"), alcohol = it.dn("alcohol")) },
             list(o.optJSONArray("servings")) { Serving(it.getLong("id"), it.getLong("foodId"), it.getString("label"), it.getDouble("grams"), it.optInt("sort")) },
             list(o.optJSONArray("groups")) { OptionGroup(it.getLong("id"), it.getLong("foodId"), it.getString("name"), it.optInt("sort")) },
             list(o.optJSONArray("choices")) { OptionChoice(it.getLong("id"), it.getLong("groupId"), it.getString("label"), it.getDouble("kcal"),
@@ -192,11 +194,12 @@ object Backup {
                 it.getString("amountLabel"), it.getDouble("grams"), it.optLong("servingId", -1), it.optDouble("qty", 1.0), it.optString("choiceIds"),
                 it.optString("choicesLabel"), it.getDouble("kcal"), it.getDouble("protein"), it.getDouble("sugar"), it.getDouble("satFat"),
                 it.getInt("points"), it.optBoolean("zero"), it.optBoolean("approx"), it.optLong("createdAt"),
-                it.dn("fiber"), it.dn("addedSugar"), it.dn("raw")) },
+                it.dn("fiber"), it.dn("addedSugar"), it.dn("raw"), it.dn("carbs"), it.dn("fat"), it.dn("alcohol")) },
             list(o.optJSONArray("days")) { DayState(it.getLong("day"), it.optBoolean("closed"), if (it.isNull("estimate")) null else it.getString("estimate"),
-                it.optInt("estimatePoints"), it.optBoolean("holiday"), it.optInt("steps")) },
+                it.optInt("estimatePoints"), it.optBoolean("holiday"), it.optInt("steps"), it.optBoolean("stepsManual")) },
             list(o.optJSONArray("activities")) { Activity(it.getLong("id"), it.getLong("day"), it.getString("type"), it.getInt("minutes"),
-                it.getString("label"), it.getInt("points"), it.optInt("stepsCovered")) },
+                it.getString("label"), it.getInt("points"), it.optInt("stepsCovered"), it.optInt("intensity", 1), it.dn("kcal"),
+                it.optString("source", "MANUAL"), if (it.isNull("extId") || !it.has("extId")) null else it.getString("extId")) },
             list(o.optJSONArray("weights")) { Weight(it.getLong("day"), it.getDouble("kg"), oldPhotos[it.getLong("day")]) },
             list(o.optJSONArray("rules")) { WeekRule(it.getLong("weekStart"), it.getInt("daily"), it.getInt("weekly"), it.getString("color"), it.getDouble("kg")) },
             list(o.optJSONArray("meals")) { SavedMeal(it.getLong("id"), it.getString("name"), it.optBoolean("isShabbat")) },

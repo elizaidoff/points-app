@@ -65,6 +65,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 private val colorHelp = mapOf(
+    "W" to "WW היום: התוכנית הנוכחית של WW. תקציב לפי חילוף החומרים שלך, 28 שבועיות, ורשימת 0 של 2025 (ירקות, פירות, ביצים, עוף, דגים, בשר רזה, קטניות, תפוחי אדמה, שיבולת שועל ועוד).",
     "G" to "ירוק: הכי הרבה נקודות ביום, ורק פירות וירקות הם 0. מתאים למי שאוהב לספור הכל.",
     "B" to "כחול: אמצע. 0 נקודות גם לביצים, חזה עוף והודו, דגים, קטניות, יוגורט 0% ועוד.",
     "P" to "סגול: הכי מעט נקודות, אבל גם תפוחי אדמה, אורז מלא, שיבולת שועל ודגנים מלאים הם 0.",
@@ -202,7 +203,7 @@ fun Onboarding(repo: Repo) {
     var height by remember { mutableStateOf("175") }
     var weight by remember { mutableStateOf("") }
     var goal by remember { mutableStateOf("80") }
-    var color by remember { mutableStateOf("B") }
+    var color by remember { mutableStateOf("W") }
     var weighDay by remember { mutableIntStateOf(4) }
     var weekStart by remember { mutableIntStateOf(7) }
     var key by remember { mutableStateOf("") }
@@ -224,8 +225,9 @@ fun Onboarding(repo: Repo) {
                 Sub("הצבע קובע את האיזון בין כמות הנקודות לבין מה שחופשי (0). אפשר להחליף בכל יום בהגדרות.")
                 Gap()
                 val kg = num(weight) ?: 90.0
-                for (c in listOf("G", "B", "P", "T")) {
-                    val b = if (c == "T") Points.Budget(com.elizaidoff.kal.logic.Plan.tcheletDaily(male, LocalDate.now().year - (birth.toIntOrNull() ?: 2003), num(height) ?: 175.0, kg, kg * 0.0075), 35) else Points.budget(male, LocalDate.now().year - (birth.toIntOrNull() ?: 2003), num(height) ?: 175.0, kg, c)
+                for (c in listOf("W", "G", "B", "P", "T")) {
+                    val age = LocalDate.now().year - (birth.toIntOrNull() ?: 2003)
+                    val b = if (c == "W") Points.Budget(Points.wwDaily(male, age, num(height) ?: 175.0, kg, 0.0), 28) else if (c == "T") Points.Budget(com.elizaidoff.kal.logic.Plan.tcheletDaily(male, LocalDate.now().year - (birth.toIntOrNull() ?: 2003), num(height) ?: 175.0, kg, kg * 0.0075), 35) else Points.budget(male, LocalDate.now().year - (birth.toIntOrNull() ?: 2003), num(height) ?: 175.0, kg, c)
                     SectionCardSelectable(color == c, { color = c }) {
                         Text(Points.colorName(c) + " · ${b.daily} ביום + ${b.weekly} לשבוע", fontWeight = FontWeight.Bold)
                         Sub(colorHelp[c]!!)
@@ -358,7 +360,7 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
                 Title("התוכנית")
                 Sub("עכשיו: $daily")
                 Gap()
-                Row { for (c in listOf("G", "B", "P", "T")) Chip(Points.colorName(c), pr.color == c) { if (c != pr.color) scope.launch { repo.setColor(c); toast(ctx, Points.colorName(c)) } } }
+                androidx.compose.foundation.layout.FlowRow { for (c in listOf("W", "G", "B", "P", "T")) Chip(Points.colorName(c), pr.color == c) { if (c != pr.color) scope.launch { repo.setColor(c); toast(ctx, Points.colorName(c)) } } }
                 Sub(colorHelp[pr.color] ?: "")
                 if (pr.color == "T") {
                     Gap()

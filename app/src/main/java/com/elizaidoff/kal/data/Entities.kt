@@ -16,7 +16,7 @@ data class Profile(
     val startWeightKg: Double = 96.0,
     val goalWeightKg: Double = 80.0,
     /** G, B or P */
-    val color: String = "G",
+    val color: String = "W",
     /** color requested in settings; applied when the next week starts */
     val pendingColor: String? = null,
     /** java.time.DayOfWeek value 1=Mon .. 7=Sun */
@@ -55,7 +55,9 @@ data class Food(
     /** per 100 g; null = not known yet */
     val fiber: Double? = null,
     /** per 100 g; null = not known yet (then all sugar counts as added) */
-    val addedSugar: Double? = null
+    val addedSugar: Double? = null,
+    /** grams of alcohol per 100 g */
+    val alcohol: Double? = null
 )
 
 @Entity(indices = [Index("foodId")])
@@ -118,7 +120,11 @@ data class LogEntry(
     val fiber: Double? = null,
     val addedSugar: Double? = null,
     /** exact (unrounded) points of this entry */
-    val raw: Double? = null
+    val raw: Double? = null,
+    /** carbs (without fiber) and fat of this entry; null = older entry that only kept calories */
+    val carbs: Double? = null,
+    val fat: Double? = null,
+    val alcohol: Double? = null
 )
 
 @Entity
@@ -129,7 +135,9 @@ data class DayState(
     val estimate: String? = null,
     val estimatePoints: Int = 0,
     val holiday: Boolean = false,
-    val steps: Int = 0
+    val steps: Int = 0,
+    /** true = steps typed by hand (sync and the Shabbat median leave them alone) */
+    val stepsManual: Boolean? = null
 )
 
 @Entity(indices = [Index("day")])
@@ -141,7 +149,15 @@ data class Activity(
     val minutes: Int,
     val label: String,
     val points: Int,
-    val stepsCovered: Int
+    val stepsCovered: Int,
+    /** 0 light, 1 medium, 2 hard */
+    val intensity: Int? = null,
+    /** active calories when known (watch) */
+    val kcal: Double? = null,
+    /** MANUAL, CHAT, GARMIN */
+    val source: String? = null,
+    /** id of the workout in Health Connect */
+    val extId: String? = null
 )
 
 @Entity

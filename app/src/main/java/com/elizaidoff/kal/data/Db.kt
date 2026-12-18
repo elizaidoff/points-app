@@ -133,6 +133,9 @@ interface KalDao {
     @Delete
     suspend fun deleteActivity(a: Activity)
 
+    @Update
+    suspend fun updateActivity(a: Activity)
+
     @Query("SELECT * FROM Activity WHERE day = :day")
     fun activitiesFlow(day: Long): Flow<List<Activity>>
 
@@ -260,13 +263,27 @@ val M1_2 = object : androidx.room.migration.Migration(1, 2) {
     }
 }
 
+val M2_3 = object : androidx.room.migration.Migration(2, 3) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Food ADD COLUMN alcohol REAL")
+        db.execSQL("ALTER TABLE LogEntry ADD COLUMN carbs REAL")
+        db.execSQL("ALTER TABLE LogEntry ADD COLUMN fat REAL")
+        db.execSQL("ALTER TABLE LogEntry ADD COLUMN alcohol REAL")
+        db.execSQL("ALTER TABLE DayState ADD COLUMN stepsManual INTEGER")
+        db.execSQL("ALTER TABLE Activity ADD COLUMN intensity INTEGER")
+        db.execSQL("ALTER TABLE Activity ADD COLUMN kcal REAL")
+        db.execSQL("ALTER TABLE Activity ADD COLUMN source TEXT")
+        db.execSQL("ALTER TABLE Activity ADD COLUMN extId TEXT")
+    }
+}
+
 @Database(
     entities = [
         Profile::class, Food::class, Serving::class, OptionGroup::class, OptionChoice::class,
         LogEntry::class, DayState::class, Activity::class, Weight::class, WeekRule::class,
         SavedMeal::class, SavedMealItem::class, PendingPhoto::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class KalDb : RoomDatabase() {
@@ -276,7 +293,7 @@ abstract class KalDb : RoomDatabase() {
         @Volatile private var inst: KalDb? = null
         fun get(ctx: Context): KalDb = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, KalDb::class.java, "kal.db")
-                .addMigrations(M1_2)
+                .addMigrations(M1_2, M2_3)
                 .build().also { inst = it }
         }
     }

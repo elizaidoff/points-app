@@ -119,6 +119,10 @@ class MainActivity : FragmentActivity() {
         // quick screen only after a real break (3 hours), and only if it is on
         if (com.elizaidoff.kal.logic.Plan.quickOn(this) && away > 3 * 3600_000L) quick = true
         if (stoppedAt > 0 && System.currentTimeMillis() - stoppedAt > 60_000 && lockOn) unlocked = false
+        // watch data: steps and workouts from Health Connect, quietly, at most every 10 minutes
+        val ctx = applicationContext
+        if (System.currentTimeMillis() - com.elizaidoff.kal.sys.Health.lastSync(ctx) > 10 * 60_000L)
+            com.elizaidoff.kal.sys.appScope.launch { try { com.elizaidoff.kal.sys.Health.sync(ctx, 7) } catch (_: Exception) {} }
     }
 
     @Composable

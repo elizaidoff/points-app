@@ -547,9 +547,9 @@ fun EditFoodScreen(repo: Repo, nav: Nav, s: Scr.Edit) {
             }
             TextButton(onClick = { sizes.add("" to "") }) { Text("+ גודל") }
             Gap(8)
-            Title("ZeroPoint בצבע")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                for (c in listOf("G", "B", "P")) {
+            Title("ZeroPoint בתוכנית")
+            androidx.compose.foundation.layout.FlowRow(verticalArrangement = Arrangement.Center) {
+                for (c in listOf("W", "G", "B", "P")) {
                     Checkbox(zero.contains(c), { on -> zero = if (on) zero + c else zero.replace(c, "") })
                     Text(Points.colorName(c)); HGap(10)
                 }
@@ -685,7 +685,7 @@ private fun EstimateCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, mea
     /** nutrients of the AI portion */
     fun nutrOf(i: com.elizaidoff.kal.ai.AiItem) = Nutr(
         i.nutr.kcal, i.nutr.protein, i.nutr.carbs, i.nutr.sugar ?: (i.nutr.carbs * 0.3), i.nutr.fat, i.nutr.satFat ?: (i.nutr.fat * 0.4),
-        i.nutr.fiber ?: 0.0, i.nutr.addedSugar ?: (i.nutr.sugar ?: (i.nutr.carbs * 0.3))
+        i.nutr.fiber ?: 0.0, i.nutr.addedSugar ?: (i.nutr.sugar ?: (i.nutr.carbs * 0.3)), i.nutr.alcohol ?: 0.0
     )
     val rows = r.items.mapIndexed { idx, i ->
         val g = num(gramsEdit.getOrNull(idx) ?: "") ?: baseG(i)
@@ -696,6 +696,8 @@ private fun EstimateCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, mea
     val total = rows.sumOf { it.third }
     var done by remember { mutableStateOf(false) }
     Gap(8)
+    if (r.activities.isNotEmpty()) ActivityCard(repo, r.activities, day)
+    if (rows.isEmpty()) return
     Column(Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp)) {
         Text(r.name, fontWeight = FontWeight.Bold)
         rows.forEachIndexed { idx, (i, z, p) ->
@@ -726,7 +728,7 @@ private fun EstimateCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, mea
                         val f = existing ?: repo.dao.food(repo.saveFood(
                             Food(name = i.name, kcal = n.kcal * k, protein = n.protein * k, carbs = n.carbs * k, sugar = n.sugar * k,
                                 fat = n.fat * k, satFat = n.satFat * k, zero = i.zeroColors, source = "AI", approx = true, icon = i.icon,
-                                fiber = n.fiber * k, addedSugar = n.added * k),
+                                fiber = n.fiber * k, addedSugar = n.added * k, alcohol = n.alcohol * k),
                             listOf(i.amount.ifBlank { "מנה" } to g0)
                         ))!!
                         repo.logFood(day, meal, f, null, 1.0, g, emptyList())
@@ -752,5 +754,38 @@ private fun EstimateCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, mea
                 )))
             }) { Text("תקן") }
         }
+    }
+}
+
+
+/** Activities the user described in the chat: shown with their points, added with one tap. */
+@Composable
+private fun ActivityCard(repo: Repo, acts: List<com.elizaidoff.kal.ai.AiActivity>, day: Long) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var kg by remember { mutableStateOf(0.0) }
+    LaunchedEffect(day) { kg = repo.weightOn(repo.profile(), day) }
+    var done by remember(acts) { mutableStateOf(false) }
+    Gap(8)
+    Column(Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp)) {
+        Text("פעילות", fontWeight = FontWeight.Bold)
+        for (a in acts) {
+            val pts = Points.activityPoints(a.type, a.intensity, a.minutes, kg)
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(a.label.ifBlank { Points.activityName(a.type) }, fontSize = 14.sp)
+                    Sub("${a.minutes} דק׳ · עצימות " + Points.INTENSITY[a.intensity])
+                }
+                Text("+$pts", fontWeight = FontWeight.Black, color = Teal)
+            }
+        }
+        if (!done) Button(onClick = {
+            scope.launch {
+                for (a in acts) repo.addActivity(day, a.type, a.minutes, a.label, a.intensity, "CHAT")
+                done = true
+                toast(ctx, "הפעילות נוספה")
+            }
+        }, shape = RoundedCornerShape(50)) { Text("הוסף פעילות") }
+        else Sub("נוסף ✓")
     }
 }

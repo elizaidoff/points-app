@@ -39,8 +39,11 @@ class AiSettings(ctx: Context) {
 data class AiNutr(
     val name: String,
     val kcal: Double, val protein: Double, val carbs: Double, val sugar: Double?, val fat: Double, val satFat: Double?,
-    val fiber: Double? = null, val addedSugar: Double? = null
+    val fiber: Double? = null, val addedSugar: Double? = null, val alcohol: Double? = null
 )
+
+/** Physical activity the user described in the chat. */
+data class AiActivity(val type: String, val intensity: Int, val minutes: Int, val label: String)
 
 data class LabelResult(val per100: AiNutr, val sizes: List<Pair<String, Double>>, val icon: String)
 
@@ -48,9 +51,11 @@ data class LabelResult(val per100: AiNutr, val sizes: List<Pair<String, Double>>
 data class AiItem(val name: String, val amount: String, val grams: Double, val nutr: AiNutr, val zeroCat: String, val icon: String) {
     /** Which plan colors count this item as ZeroPoint. */
     val zeroColors: String get() = if (!com.elizaidoff.kal.logic.ZeroGuard.allowed(name)) "" else when (zeroCat) {
-        "FRUIT_VEG" -> "GBP"
-        "EGG", "POULTRY_BREAST", "FISH", "LEGUMES", "CORN_PEAS", "YOGURT0", "TOFU" -> "BP"
-        "POTATO", "WHOLE_GRAIN" -> "P"
+        "FRUIT_VEG" -> "GBPW"
+        "EGG", "POULTRY_BREAST", "FISH", "LEGUMES", "CORN_PEAS", "YOGURT0", "TOFU" -> "BPW"
+        "POTATO", "OATS" -> "PW"
+        "WHOLE_GRAIN" -> "P"
+        "POULTRY_DARK", "LEAN_MEAT", "AVOCADO", "POPCORN" -> "W"
         else -> ""
     }
 }
@@ -65,7 +70,8 @@ data class EstimateResult(
     val note: String,
     val question: String?,
     val sizes: List<Pair<String, Double>>,
-    val icon: String
+    val icon: String,
+    val activities: List<AiActivity> = emptyList()
 )
 
 object Ai {
@@ -93,9 +99,13 @@ addedSugar = סוכר מוסף ל-100 גרם. אם לא רשום בתווית, �
 
     suspend fun estimate(s: AiSettings, text: String, image: File?, history: List<Pair<String, String>>): EstimateResult {
         val hist = if (history.isEmpty()) "" else "היסטוריית השיחה:\n" + history.joinToString("\n") { (r, t) -> "$r: $t" } + "\n\n"
-        val prompt = """${hist}המשתמש מתאר מה הוא אכל: "$text"
+        val acts = com.elizaidoff.kal.logic.Points.TYPES.joinToString(", ") { it.code + "=" + it.name }
+        val prompt = """${hist}המשתמש כותב: "$text"
+אם הוא מתאר פעילות גופנית (הליכה, ריצה, חדר כושר וכו'), רשום אותה ב-activities: type אחד מ: $acts; intensity 0=קלה 1=בינונית 2=גבוהה (לפי התיאור, ברירת מחדל 1; "מהר"/"מאומץ" = 2); minutes מספר; label תיאור קצר בעברית. אם אין פעילות, activities ריק. אם יש רק פעילות ואין אוכל, items ריק.
+אם הוא מתאר מה הוא אכל:
 פרק את מה שתואר לרכיבים נפרדים (למשל "טוסט עם ירקות" = לחם טוסט, גבינה צהובה, עגבנייה, מלפפון). מאכל שהוא יחידה אחת מוכנה (צ'ולנט, קוגל, פיצה, חטיף) הוא רכיב אחד.
 לכל רכיב תן ערכים תזונתיים לפי הכמות שתוארה. אם הכמות לא צוינה, הנח מנה טיפוסית ורשום אותה.
+carbs = פחמימות בלי סיבים תזונתיים (כמו בתווית ישראלית). alcohol = גרם אלכוהול (יין, בירה, משקה חריף; אחרת 0).
 כשאתה לא בטוח: בקלוריות, שומן רווי וסוכר מוסף קח את אמצע ההערכה שלך. בסיבים ובחלבון קח את הצד הגבוה של הערכה זהירה והגיונית (לא מוגזם).
 addedSugar = סוכר מוסף בלבד: סוכר מפרי, ממיץ טבעי סחוט או לקטוז מחלב אינו מוסף; סוכר, סירופ, דבש, סילאן, ריבה ומשקה ממותק הם מוספים.
 לכל רכיב קבע zeroCat, רק עבור רכיב טהור ולא מעובד שאפשר לזהות כך:
@@ -108,14 +118,20 @@ CORN_PEAS = תירס או אפונה
 YOGURT0 = יוגורט טבעי 0% בלי סוכר
 TOFU = טופו
 POTATO = תפוח אדמה או בטטה בלי שמן
-WHOLE_GRAIN = אורז מלא, שיבולת שועל, קינואה, פסטה מחיטה מלאה, כוסמת
+OATS = שיבולת שועל / דייסת קוואקר במים, בלי סוכר
+WHOLE_GRAIN = אורז מלא, קינואה, פסטה מחיטה מלאה, כוסמת
+POULTRY_DARK = עוף או הודו שאינו חזה (שוק, ירך, כנף, פרגית) בלי עור, בלי שמן ובלי רוטב
+LEAN_MEAT = בקר, עגל או כבש רזה (נתח רזה או טחון 90% רזה ומעלה) בלי שמן ובלי רוטב
+AVOCADO = אבוקדו טרי
+POPCORN = פופקורן מותפח באוויר בלי שמן, חמאה או סוכר
 NONE = כל השאר: כל מה שמטוגן, ברוטב, עם שמן, מעובד או מאכל מורכב. מיץ (גם טבעי וסחוט), קטשופ, רטבים, ממרחים, פירות יבשים, ריבה, משקאות ושייקים הם תמיד NONE, גם אם הם עשויים מפירות או ירקות.
 החזר JSON:
 {"name": "שם קצר לכל הארוחה, למשל טוסט עם ירקות",
  "icon": "אימוג'י אחד",
  "items": [{"name": "שם הרכיב", "icon": "אימוג'י", "amount": "כמות, למשל 2 פרוסות", "grams": מספר,
             "kcal": מספר, "protein": מספר, "carbs": מספר, "sugar": מספר, "fat": מספר, "satFat": מספר,
-            "fiber": מספר, "addedSugar": מספר, "zeroCat": "..."}],
+            "fiber": מספר, "addedSugar": מספר, "alcohol": מספר, "zeroCat": "..."}],
+ "activities": [{"type": "WALK", "intensity": 1, "minutes": 40, "label": "הליכה"}],
  "confidence": "גבוה" או "בינוני" או "נמוך",
  "note": "משפט קצר על ההנחות",
  "question": null או שאלה אחת קצרה רק אם בלי תשובה אי אפשר להעריך}"""
@@ -133,7 +149,14 @@ NONE = כל השאר: כל מה שמטוגן, ברוטב, עם שמן, מעוב�
                 sugar = (acc.sugar ?: 0.0) + (it.nutr.sugar ?: 0.0), fat = acc.fat + it.nutr.fat, satFat = (acc.satFat ?: 0.0) + (it.nutr.satFat ?: 0.0),
                 fiber = (acc.fiber ?: 0.0) + (it.nutr.fiber ?: 0.0), addedSugar = (acc.addedSugar ?: 0.0) + (it.nutr.addedSugar ?: 0.0))
         }
+        val aa = j.optJSONArray("activities") ?: JSONArray()
+        val activities = (0 until aa.length()).mapNotNull { i ->
+            val o = aa.optJSONObject(i) ?: return@mapNotNull null
+            val m = o.optInt("minutes", 0)
+            if (m <= 0) null else AiActivity(o.optString("type", "OTHER"), o.optInt("intensity", 1).coerceIn(0, 2), m, o.optString("label", ""))
+        }
         return EstimateResult(
+            activities = activities,
             items = items, name = j.optString("name", text), amount = "", grams = items.sumOf { it.grams },
             total = tot, confidence = j.optString("confidence", ""), note = j.optString("note", ""), question = q,
             sizes = emptyList(), icon = j.optString("icon", "🍽️")
@@ -252,7 +275,7 @@ $list
         name = name,
         kcal = num(o, "kcal") ?: 0.0, protein = num(o, "protein") ?: 0.0, carbs = num(o, "carbs") ?: 0.0,
         sugar = num(o, "sugar"), fat = num(o, "fat") ?: 0.0, satFat = num(o, "satFat"),
-        fiber = num(o, "fiber"), addedSugar = num(o, "addedSugar")
+        fiber = num(o, "fiber"), addedSugar = num(o, "addedSugar"), alcohol = num(o, "alcohol")
     )
 
     private fun parseSizes(j: JSONObject): List<Pair<String, Double>> {
@@ -298,7 +321,7 @@ object OpenFoodFacts {
             val kcal = v("energy-kcal_100g") ?: return@withContext null
             val name = p.optString("product_name_he").ifBlank { p.optString("product_name") }.ifBlank { "מוצר $code" }
             name to AiNutr(name, kcal, v("proteins_100g") ?: 0.0, v("carbohydrates_100g") ?: 0.0, v("sugars_100g"), v("fat_100g") ?: 0.0, v("saturated-fat_100g"),
-                v("fiber_100g"), v("added-sugars_100g"))
+                v("fiber_100g"), v("added-sugars_100g"), v("alcohol_100g")?.let { it * 0.789 })
         } catch (e: Exception) { null }
     }
 }

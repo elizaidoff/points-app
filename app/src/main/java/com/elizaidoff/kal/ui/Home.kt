@@ -37,6 +37,7 @@ import com.elizaidoff.kal.sys.Images
 import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val monthNames = listOf("בינו׳", "בפבר׳", "במרץ", "באפר׳", "במאי", "ביוני", "ביולי", "באוג׳", "בספט׳", "באוק׳", "בנוב׳", "בדצמ׳")
 fun dateTitle(d: Long): String {
@@ -176,6 +177,13 @@ private fun WeekStrip(w: WeekCalc, sel: Long, today: Long, lastAllowed: Long, on
     }
 }
 
+private fun mealIcon(m: Int) = when (m) {
+    0 -> Icons.Outlined.FreeBreakfast
+    1 -> Icons.Outlined.LunchDining
+    2 -> Icons.Outlined.DinnerDining
+    else -> Icons.Outlined.Cookie
+}
+
 // ---------------- FOOD TAB
 @Composable
 private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
@@ -190,6 +198,7 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
     var yesterdayHas by remember { mutableStateOf(false) }
     var water by remember { mutableIntStateOf(0) }
     var saveMealFor by remember { mutableStateOf<Int?>(null) }
+    var openMeals by remember(day) { mutableStateOf(setOf<Int>()) }
     LaunchedEffect(t, day) {
         logs = repo.dao.logs(day); dstate = repo.day(day); missed = repo.missedDay()
         yesterdayHas = repo.dao.logs(day - 1).isNotEmpty(); water = Water.get(ctx, day)
@@ -230,31 +239,42 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
                 TextButton(onClick = { scope.launch { repo.setEstimate(day, null) } }) { Text("בטל הערכה") }
             }
         }
-        Column {
+        // meals like WW: one row each (icon, name, points, +); tap the row to open or close its items
+        for (m in 0..3) {
+            val ml = logs.filter { it.meal == m }
+            val open = m in openMeals
             Card(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), shape = RoundedCornerShape(18.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
-                Column(Modifier.padding(vertical = 6.dp)) {
-                    for (m in 0..3) {
-                        val ml = logs.filter { it.meal == m }
-                        Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp, 16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(Repo.mealName(m), Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            if (ml.size >= 2) TextButton(onClick = { saveMealFor = m }, contentPadding = PaddingValues(6.dp)) { Text("שמור", fontSize = 13.sp) }
-                            Text("${ml.sumOf { it.points }} נק׳", fontWeight = FontWeight.Bold)
-                        }
-                        for (e in ml) Box(Modifier.padding(horizontal = 16.dp)) {
-                            EntryRow(e, onClick = { e.foodId?.let { nav.go(Scr.Log(it, day, m, e.id)) } }, onDelete = { scope.launch { repo.deleteLog(e) } })
-                        }
-                        Row(Modifier.padding(horizontal = 8.dp)) {
-                            TextButton(onClick = { nav.go(Scr.Add(day, m)) }) { Text("+ תעד " + Repo.mealName(m), color = Teal, fontWeight = FontWeight.SemiBold) }
-                            if (ml.isEmpty() && yesterdayHas) TextButton(onClick = { scope.launch { repo.copyMeal(day - 1, day, m) } }) { Text("כמו אתמול", color = Soft) }
-                        }
-                        if (m < 3) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Color(0x14000000))
+                Row(
+                    Modifier.fillMaxWidth().clickable { openMeals = if (open) openMeals - m else openMeals + m }
+                        .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Ic(mealIcon(m), Navy, 24); HGap(12)
+                    Text(Repo.mealName(m), Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text("${ml.sumOf { it.points }} נק׳", fontWeight = FontWeight.Bold, color = Soft)
+                    HGap(6)
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(Sky).clickable { nav.go(Scr.Add(day, m)) },
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Filled.Add, "הוסף ל" + Repo.mealName(m), tint = Teal) }
+                }
+                if (open) {
+                    HorizontalDivider(color = Color(0x14000000))
+                    for (e in ml) Box(Modifier.padding(horizontal = 16.dp)) {
+                        EntryRow(e, onClick = { e.foodId?.let { nav.go(Scr.Log(it, day, m, e.id)) } }, onDelete = { scope.launch { repo.deleteLog(e) } })
+                    }
+                    if (ml.isEmpty() && !yesterdayHas) Text("עוד לא תועד", Modifier.padding(16.dp, 10.dp), fontSize = 13.sp, color = Soft)
+                    if ((ml.isEmpty() && yesterdayHas) || ml.size >= 2) Row(Modifier.padding(horizontal = 8.dp)) {
+                        if (ml.isEmpty() && yesterdayHas) TextButton(onClick = { scope.launch { repo.copyMeal(day - 1, day, m) } }) { Text("כמו אתמול", color = Soft) }
+                        if (ml.size >= 2) TextButton(onClick = { saveMealFor = m }) { Text("שמור כארוחה", color = Soft) }
                     }
                 }
             }
         }
+        Gap(4)
         Column {
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -302,6 +322,7 @@ private fun WeightTab(repo: Repo, p: Profile) {
     val t = tick()
     var ws by remember { mutableStateOf<List<Weight>>(emptyList()) }
     var dlg by remember { mutableStateOf(false) }
+    var editDay by remember { mutableStateOf(Days.today()) }
     LaunchedEffect(t) { ws = repo.dao.weights() }
     val cur = ws.lastOrNull()?.kg ?: p.startWeightKg
     Column(Modifier.fillMaxWidth()) {
@@ -313,7 +334,7 @@ private fun WeightTab(repo: Repo, p: Profile) {
                         val lost = p.startWeightKg - cur
                         Sub((if (lost >= 0) "ירדת " else "עלית ") + com.elizaidoff.kal.logic.Plan.show(LocalContext.current, kotlin.math.abs(lost)) + " · יעד " + com.elizaidoff.kal.logic.Plan.show(LocalContext.current, p.goalWeightKg))
                     }
-                    Button(onClick = { dlg = true }, shape = RoundedCornerShape(50)) { Text("הזן משקל") }
+                    Button(onClick = { editDay = Days.today(); dlg = true }, shape = RoundedCornerShape(50)) { Text("הזן משקל") }
                 }
                 Gap(12)
                 WeightChart(ws, p)
@@ -322,88 +343,116 @@ private fun WeightTab(repo: Repo, p: Profile) {
         Column {
             SectionCard {
                 Title("שקילות")
-                for (x in ws.reversed()) RowSB { Text(dateTitle(x.day)); Text(com.elizaidoff.kal.logic.Plan.show(LocalContext.current, x.kg), fontWeight = FontWeight.Bold) }
+                for (x in ws.reversed()) Row(Modifier.fillMaxWidth().clickable { editDay = x.day; dlg = true }.padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(dateTitle(x.day)); Text(com.elizaidoff.kal.logic.Plan.show(LocalContext.current, x.kg), fontWeight = FontWeight.Bold)
+                }
             }
             Gap(20)
         }
     }
-    if (dlg) WeighDialog(repo, Days.today()) { dlg = false }
+    if (dlg) WeighDialog(repo, editDay) { dlg = false }
 }
 
 // ---------------- ACTIVITY TAB
 @Composable
 private fun ActivityTab(repo: Repo, nav: Nav, w: WeekCalc) {
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     val t = tick()
     val day = nav.day
     var dstate by remember { mutableStateOf(DayState(0)) }
     var acts by remember { mutableStateOf<List<Activity>>(emptyList()) }
     var kg by remember { mutableStateOf(90.0) }
+    var steps by remember { mutableStateOf(0) }
     var weekSteps by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
     var stepsDialog by remember { mutableStateOf(false) }
     var actDialog by remember { mutableStateOf(false) }
     var showSteps by remember { mutableStateOf(false) }
+    var syncing by remember { mutableStateOf(false) }
+    var hcOk by remember { mutableStateOf(false) }
     LaunchedEffect(t, day) {
         dstate = repo.day(day); acts = repo.dao.activities(day, day); kg = repo.weightOn(repo.profile(), day)
-        weekSteps = repo.dao.dayStates(w.weekStart, w.weekStart + 6).associate { it.day to it.steps }
+        steps = repo.stepsFor(day)
+        weekSteps = (w.weekStart..w.weekStart + 6).associateWith { repo.stepsFor(it) }
+        hcOk = com.elizaidoff.kal.sys.Health.granted(ctx)
+    }
+    fun doSync() {
+        syncing = true
+        scope.launch {
+            val msg = try { com.elizaidoff.kal.sys.Health.sync(ctx, 7) } catch (e: Exception) { "הסנכרון נכשל" }
+            syncing = false; toast(ctx, msg)
+        }
+    }
+    val perm = androidx.activity.compose.rememberLauncherForActivityResult(com.elizaidoff.kal.sys.Health.contract()) { got ->
+        if (got.containsAll(com.elizaidoff.kal.sys.Health.PERMISSIONS)) { hcOk = true; doSync() } else toast(ctx, "בלי אישור אין סנכרון")
     }
     val covered = acts.sumOf { it.stepsCovered }
-    val stepPts = Points.stepPoints(dstate.steps, covered, kg)
+    val stepPts = Points.stepPoints(steps, covered, kg)
     val minutes = acts.sumOf { it.minutes }
+    val dow = Days.dow(day)
+    val stepsNote = when {
+        dstate.stepsManual == true -> "הוזן ידנית"
+        dow == 6 -> "חציון ראשון–חמישי"
+        dow == 5 && steps > dstate.steps -> "חציון ראשון–חמישי (ביום עצמו ${dstate.steps})"
+        else -> "${maxOf(0, steps - covered)} מחוץ לאימונים"
+    }
     Column(Modifier.fillMaxWidth()) {
-        Column {
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    BigDark("+${w.activityByDay[day] ?: 0}", "נקודות", Modifier.weight(1f))
-                    BigDark(minutes.toString(), "דקות", Modifier.weight(1f))
-                    BigDark(if (dstate.steps >= 1000) fmt1(dstate.steps / 1000.0) + "K" else dstate.steps.toString(), "צעדים", Modifier.weight(1f))
-                }
-                Gap(10)
-                Row {
-                    Button(onClick = { stepsDialog = true }, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f)) { Text("צעדים") }
-                    HGap()
-                    OutlinedButton(onClick = { actDialog = true }, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f)) { Text("+ פעילות") }
-                }
+        SectionCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BigDark("+${w.activityByDay[day] ?: 0}", "נקודות", Modifier.weight(1f))
+                BigDark(minutes.toString(), "דקות", Modifier.weight(1f))
+                BigDark(if (steps >= 1000) fmt1(steps / 1000.0) + "K" else steps.toString(), "צעדים", Modifier.weight(1f))
+            }
+            Gap(10)
+            Row {
+                Button(onClick = { actDialog = true }, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f)) { Text("+ פעילות") }
+                HGap()
+                OutlinedButton(
+                    onClick = {
+                        if (!com.elizaidoff.kal.sys.Health.available(ctx)) toast(ctx, "צריך את Health Connect (מובנה באנדרואיד 14 ומעלה)")
+                        else if (hcOk) doSync() else perm.launch(com.elizaidoff.kal.sys.Health.PERMISSIONS)
+                    },
+                    enabled = !syncing, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f)
+                ) { Text(if (syncing) "מסנכרן…" else if (hcOk) "סנכרן שעון" else "חבר שעון") }
             }
         }
-        Column {
-            SectionCard {
-                Title("מקורות")
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text("צעדים"); Sub("${maxOf(0, dstate.steps - covered)}") }
-                    PlusBadge(stepPts)
+        SectionCard {
+            Title("מקורות")
+            Row(Modifier.fillMaxWidth().clickable { stepsDialog = true }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("צעדים · $steps"); Sub(stepsNote) }
+                PlusBadge(stepPts)
+            }
+            for (a in acts) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(a.label)
+                    Sub("${a.minutes} דקות" + (a.kcal?.let { " · ${it.roundToInt()} קלוריות פעילות" } ?: ""))
                 }
-                for (a in acts) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text(a.label); Sub("${a.minutes} דקות") }
-                    IconButton(onClick = { scope.launch { repo.deleteActivity(a) } }) { Icon(Icons.Filled.Delete, "מחק", tint = Soft) }
-                    PlusBadge(Points.activityPoints(a.type, a.minutes, kg))
-                }
+                IconButton(onClick = { scope.launch { repo.deleteActivity(a) } }) { Icon(Icons.Filled.Delete, "מחק", tint = Soft) }
+                PlusBadge(repo.actPoints(a, kg))
             }
         }
-        Column {
-            SectionCard {
-                RowSB {
-                    Title("פעילות השבוע")
-                    Row { Chip("נקודות", !showSteps) { showSteps = false }; Chip("צעדים", showSteps) { showSteps = true } }
-                }
-                Gap(8)
-                val vals = (w.weekStart..w.weekStart + 6).map { d -> if (showSteps) (weekSteps[d] ?: 0) else (w.activityByDay[d] ?: 0) }
-                val mx = maxOf(1, vals.maxOrNull() ?: 1)
-                Row(Modifier.fillMaxWidth().height(110.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
-                    (w.weekStart..w.weekStart + 6).forEachIndexed { i, d ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(if (vals[i] > 0) (if (showSteps) fmt1(vals[i] / 1000.0) + "K" else vals[i].toString()) else "", fontSize = 10.sp, color = Soft)
-                            Box(Modifier.width(18.dp).height((80.0 * vals[i] / mx).dp.coerceAtLeast(2.dp)).clip(RoundedCornerShape(6.dp)).background(if (d == day) Navy else TealLight))
-                            Text(Days.shortName(d), fontSize = 12.sp)
-                        }
+        SectionCard {
+            RowSB {
+                Title("פעילות השבוע")
+                Row { Chip("נקודות", !showSteps) { showSteps = false }; Chip("צעדים", showSteps) { showSteps = true } }
+            }
+            Gap(8)
+            val vals = (w.weekStart..w.weekStart + 6).map { d -> if (showSteps) (weekSteps[d] ?: 0) else (w.activityByDay[d] ?: 0) }
+            val mx = maxOf(1, vals.maxOrNull() ?: 1)
+            Row(Modifier.fillMaxWidth().height(110.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
+                (w.weekStart..w.weekStart + 6).forEachIndexed { i, d ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (vals[i] > 0) (if (showSteps) fmt1(vals[i] / 1000.0) + "K" else vals[i].toString()) else "", fontSize = 10.sp, color = Soft)
+                        Box(Modifier.width(18.dp).height((80.0 * vals[i] / mx).dp.coerceAtLeast(2.dp)).clip(RoundedCornerShape(6.dp)).background(if (d == day) Navy else TealLight))
+                        Text(Days.shortName(d), fontSize = 12.sp)
                     }
                 }
             }
-            Gap(20)
         }
+        Gap(20)
     }
-    if (stepsDialog) StepsDialog(dstate.steps, { stepsDialog = false }) { s -> scope.launch { repo.setSteps(day, s) }; stepsDialog = false }
-    if (actDialog) ActivityDialog({ actDialog = false }) { type, min, label -> scope.launch { repo.addActivity(day, type, min, label) }; actDialog = false }
+    if (stepsDialog) StepsDialog(steps, { stepsDialog = false }, dstate.stepsManual == true) { s -> scope.launch { repo.setSteps(day, s) }; stepsDialog = false }
+    if (actDialog) ActivityDialog({ actDialog = false }) { type, intensity, min -> scope.launch { repo.addActivity(day, type, min, "", intensity) }; actDialog = false }
 }
 
 @Composable
@@ -499,39 +548,50 @@ fun EntryRow(e: LogEntry, onClick: () -> Unit, onDelete: () -> Unit) {
 }
 
 @Composable
-fun StepsDialog(current: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+fun StepsDialog(current: Int, onDismiss: () -> Unit, manual: Boolean = false, onSave: (Int) -> Unit) {
     var v by remember { mutableStateOf(if (current > 0) current.toString() else "") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("צעדים היום") },
+        title = { Text("צעדים") },
         text = {
             Column {
                 NumField("צעדים", v, { v = it.filter { c -> c.isDigit() } })
+                Sub("מספר שתקליד כאן גובר על השעון ועל החציון של שבת.")
             }
         },
         confirmButton = { TextButton(onClick = { onSave(v.toIntOrNull() ?: 0) }) { Text("שמור") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("ביטול") } }
+        dismissButton = {
+            Row {
+                if (manual) TextButton(onClick = { onSave(-1) }) { Text("חזרה לאוטומטי") }
+                TextButton(onClick = onDismiss) { Text("ביטול") }
+            }
+        }
     )
 }
 
+/** Pick an activity, how hard, and how long. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun ActivityDialog(onDismiss: () -> Unit, onSave: (String, Int, String) -> Unit) {
-    var type by remember { mutableStateOf("BRISK") }
-    var min by remember { mutableStateOf("60") }
-    var label by remember { mutableStateOf("") }
+fun ActivityDialog(onDismiss: () -> Unit, onSave: (String, Int, Int) -> Unit) {
+    var type by remember { mutableStateOf("WALK") }
+    var intensity by remember { mutableStateOf(1) }
+    var min by remember { mutableStateOf("30") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("פעילות") },
+        title = { Text("הוספת פעילות") },
         text = {
-            Column {
-                Row { for (tp in listOf("WALK", "BRISK")) Chip(Points.activityName(tp), type == tp) { type = tp } }
-                Row { for (tp in listOf("LIGHT", "MODERATE", "HARD")) Chip(Points.activityName(tp), type == tp) { type = tp } }
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                androidx.compose.foundation.layout.FlowRow {
+                    for (tp in Points.TYPES) Chip(tp.name, type == tp.code) { type = tp.code }
+                }
+                Gap()
+                Sub("עצימות")
+                Row { Points.INTENSITY.forEachIndexed { i, n -> Chip(n, intensity == i) { intensity = i } } }
                 Gap()
                 NumField("דקות", min, { min = it.filter { c -> c.isDigit() } })
-                OutlinedTextField(label, { label = it }, label = { Text("שם (לא חובה)") }, singleLine = true)
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(type, min.toIntOrNull() ?: 0, label) }) { Text("הוסף") } },
+        confirmButton = { TextButton(onClick = { onSave(type, intensity, min.toIntOrNull() ?: 0) }) { Text("הוסף") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("ביטול") } }
     )
 }
@@ -576,23 +636,46 @@ fun WeeklySummary(repo: Repo, today: Long) {
     for (s in text) Text("• $s", fontSize = 14.sp)
 }
 
+/** Weigh-in for any day (today or earlier). The budget follows from that day on. */
 @Composable
 fun WeighDialog(repo: Repo, day: Long, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    var d by remember { mutableStateOf(day) }
     var kg by remember { mutableStateOf("") }
+    var existing by remember { mutableStateOf<Weight?>(null) }
+    LaunchedEffect(d) {
+        existing = repo.dao.weights().firstOrNull { it.day == d }
+        kg = existing?.let { fmt1(if (com.elizaidoff.kal.logic.Plan.pounds(ctx)) it.kg * com.elizaidoff.kal.logic.Plan.LB else it.kg) } ?: ""
+    }
     AlertDialog(
         onDismissRequest = onDone,
         title = { Text("שקילה") },
-        text = { NumField("משקל (ק\"ג או פאונד)", kg, { kg = it }) },
+        text = {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { d -= 1 }) { Icon(Icons.Filled.ChevronRight, "יום קודם") }
+                    Text(Days.label(d), Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = { if (d < Days.today()) d += 1 }, enabled = d < Days.today()) { Icon(Icons.Filled.ChevronLeft, "יום הבא") }
+                }
+                NumField("משקל (ק\"ג או פאונד)", kg, { kg = it })
+                Sub("התקציב מתעדכן מהיום הזה והלאה.")
+            }
+        },
         confirmButton = {
             TextButton(onClick = {
                 scope.launch {
-                    val last = repo.dao.weights().lastOrNull()?.kg ?: repo.profile().startWeightKg
+                    val last = repo.dao.weights().lastOrNull { it.day <= d }?.kg ?: repo.profile().startWeightKg
                     val v = com.elizaidoff.kal.logic.Plan.parse(kg, last) ?: return@launch
-                    repo.saveWeight(day, v, null); onDone()
+                    repo.saveWeight(d, v, null); onDone()
                 }
             }) { Text("שמור") }
         },
-        dismissButton = { TextButton(onClick = onDone) { Text("ביטול") } }
+        dismissButton = {
+            Row {
+                existing?.let { w -> TextButton(onClick = { scope.launch { repo.deleteWeight(w); onDone() } }) { Text("מחק") } }
+                TextButton(onClick = onDone) { Text("ביטול") }
+            }
+        }
     )
 }

@@ -32,10 +32,12 @@ class Repo(private val ctx: Context) {
 
     fun age(p: Profile): Int = LocalDate.now().year - p.birthYear
 
-    /** Daily points for a day: WW table for green/blue/purple, body + pace for תכלת. */
-    fun dailyFor(p: Profile, day: Long, kg: Double, color: String): Int =
-        if (color == "T") Plan.tcheletDaily(p.male, age(p), p.heightCm, kg, Plan.paceKg(ctx, day, kg, p.goalWeightKg))
-        else Points.budget(p.male, age(p), p.heightCm, kg, color).daily
+    /** Daily points for a day: WW today by metabolism, the old WW table for green/blue/purple, body + pace for תכלת. */
+    fun dailyFor(p: Profile, day: Long, kg: Double, color: String): Int = when (color) {
+        "W" -> Points.wwDaily(p.male, age(p), p.heightCm, kg, p.goalWeightKg)
+        "T" -> Plan.tcheletDaily(p.male, age(p), p.heightCm, kg, Plan.paceKg(ctx, day, kg, p.goalWeightKg))
+        else -> Points.budget(p.male, age(p), p.heightCm, kg, color).daily
+    }
 
     /** Weight that applies on [day]: the last weigh-in on or before it. */
     suspend fun weightOn(p: Profile, day: Long): Double =
@@ -57,13 +59,22 @@ class Repo(private val ctx: Context) {
         changed()
     }
 
-    /** Nutrients stored on an entry (snapshot). */
-    fun nutrOf(e: LogEntry) = Nutr(e.kcal, e.protein, 0.0, e.sugar, 0.0, e.satFat, e.fiber ?: 0.0, e.addedSugar ?: e.sugar)
+    /** One-time: every day from the start on the "WW today" plan; week rules are rebuilt. */
+    suspend fun switchAllToWw() {
+        val p = profile()
+        dao.clearRules()
+        dao.saveProfile(p.copy(color = "W", pendingColor = null))
+        dao.saveWeekRule(WeekRule(-minOf(p.createdDay, Days.today()), 0, 0, "W", 0.0))
+    }
 
-    /** Each entry rounded on its own (.75 rule); the day total is pooled in week(). */
+    /** Nutrients stored on an entry (snapshot). */
+    fun nutrOf(e: LogEntry) = Nutr(e.kcal, e.protein, e.carbs ?: 0.0, e.sugar, e.fat ?: 0.0, e.satFat, e.fiber ?: 0.0, e.addedSugar ?: e.sugar,
+        e.alcohol ?: 0.0, macros = e.carbs != null && e.fat != null)
+
+    /** Each entry rounded on its own to the nearest point, like WW; the day is the plain sum. */
     suspend fun normalize(day: Long, meal: Int, foodId: Long?) {
         for (e in dao.logs(day).filter { it.meal == meal }) {
-            val want = if (e.zero) 0 else Points.round75(e.raw ?: Points.raw(nutrOf(e)))
+            val want = if (e.zero) 0 else Points.round(e.raw ?: Points.raw(nutrOf(e)))
             if (e.points != want) dao.updateLog(e.copy(points = want))
         }
     }
@@ -100,7 +111,7 @@ class Repo(private val ctx: Context) {
                 val n = nutrients(f, e.grams, choices)
                 val zero = f.zero.contains(c) && choices.all { it.kcal <= 0.0 }
                 e.copy(kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat, fiber = n.fiber, addedSugar = n.added,
-                    zero = zero, raw = if (zero) 0.0 else Points.raw(n))
+                    carbs = n.carbs, fat = n.fat, alcohol = n.alcohol, zero = zero, raw = if (zero) 0.0 else Points.raw(n))
             } else e.copy(raw = if (e.zero) 0.0 else Points.raw(nutrOf(e)))
             if (upd != e) dao.updateLog(upd)
             touched += e.day to e.meal
@@ -128,8 +139,9 @@ class Repo(private val ctx: Context) {
         val kg = weightOn(p, day)
         val color = colorOn(p, day)
         val daily = dailyFor(p, day, kg, color)
-        if (dao.weekRule(ws) == null) dao.saveWeekRule(WeekRule(ws, daily, 35, color, kg))
-        return WeekRule(ws, daily, 35, color, kg)
+        val weekly = Points.weeklyFor(colorOn(p, ws))
+        if (dao.weekRule(ws) == null) dao.saveWeekRule(WeekRule(ws, daily, weekly, color, kg))
+        return WeekRule(ws, daily, weekly, color, kg)
     }
 
     fun isZero(food: Food?, color: String) = food != null && food.zero.contains(color)
@@ -141,7 +153,7 @@ class Repo(private val ctx: Context) {
         val sug = food.sugar ?: (food.carbs * 0.3)
         val added = food.addedSugar ?: sug
         val fiber = food.fiber ?: 0.0
-        var n = Nutr(food.kcal * k, food.protein * k, food.carbs * k, sug * k, food.fat * k, sat * k, fiber * k, added * k)
+        var n = Nutr(food.kcal * k, food.protein * k, food.carbs * k, sug * k, food.fat * k, sat * k, fiber * k, added * k, (food.alcohol ?: 0.0) * k)
         for (c in choices) {
             val sweet = listOf("סוכר", "סילאן", "דבש", "סירופ", "ממתיק").any { c.label.contains(it) } && !c.label.contains("בלי")
             n += Nutr(c.kcal, c.protein, c.carbs, c.sugar, c.fat, c.satFat, 0.0, if (sweet) c.sugar else 0.0)
@@ -173,7 +185,8 @@ class Repo(private val ctx: Context) {
             choiceIds = choices.joinToString(",") { it.id.toString() },
             choicesLabel = choices.filter { it.kcal > 0 || it.label.startsWith("חלב ש") }.joinToString(", ") { it.label },
             kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat, fiber = n.fiber, addedSugar = n.added, raw = raw,
-            points = Points.round75(raw), zero = zero,
+            carbs = n.carbs, fat = n.fat, alcohol = n.alcohol,
+            points = Points.round(raw), zero = zero,
             approx = food.approx || food.satFat == null || food.sugar == null || food.fiber == null || food.addedSugar == null
         )
     }
@@ -227,11 +240,12 @@ class Repo(private val ctx: Context) {
             val ids = e.choiceIds.split(",").mapNotNull { it.toLongOrNull() }
             val choices = if (ids.isEmpty()) emptyList() else groupsWithChoices(food.id).flatMap { it.second }.filter { it.id in ids }
             val n = nutrients(food, e.grams, choices)
-            src = e.copy(kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat, fiber = n.fiber, addedSugar = n.added)
+            src = e.copy(kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat, fiber = n.fiber, addedSugar = n.added,
+                carbs = n.carbs, fat = n.fat, alcohol = n.alcohol)
         }
         val zero = if (food != null) isZero(food, r.color) && e.choicesLabel.isEmpty() else e.zero
         val raw = if (zero) 0.0 else Points.raw(nutrOf(src))
-        dao.insertLog(src.copy(id = 0, day = day, meal = meal, zero = zero, raw = raw, points = Points.round75(raw), createdAt = System.currentTimeMillis()))
+        dao.insertLog(src.copy(id = 0, day = day, meal = meal, zero = zero, raw = raw, points = Points.round(raw), createdAt = System.currentTimeMillis()))
         normalize(day, meal, e.foodId)
         changed()
     }
@@ -269,6 +283,7 @@ class Repo(private val ctx: Context) {
             LogEntry(
                 day = day, meal = meal, foodId = foodId, name = name, amountLabel = amount, grams = 0.0,
                 kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat, fiber = n.fiber, addedSugar = n.added,
+                carbs = if (n.macros) n.carbs else null, fat = if (n.macros) n.fat else null, alcohol = n.alcohol,
                 raw = Points.raw(n), points = Points.smart(n), zero = false, approx = approx
             )
         )
@@ -299,18 +314,58 @@ class Repo(private val ctx: Context) {
         changed()
     }
 
-    suspend fun setSteps(d: Long, steps: Int) { dao.saveDay(day(d).copy(steps = steps)); changed() }
+    /** Steps typed by hand ([steps] < 0 = back to the watch / automatic value). */
+    suspend fun setSteps(d: Long, steps: Int) {
+        dao.saveDay(if (steps < 0) day(d).copy(stepsManual = false) else day(d).copy(steps = steps, stepsManual = true)); changed()
+    }
 
-    suspend fun addActivity(d: Long, type: String, minutes: Int, label: String) {
+    /** Steps from the watch (never overwrites steps typed by hand). */
+    suspend fun syncSteps(d: Long, steps: Int) {
+        val st = day(d)
+        if (st.stepsManual == true || st.steps == steps) return
+        dao.saveDay(st.copy(steps = steps))
+    }
+
+    /**
+     * Steps that count for [d]. No watch from shortly before Shabbat until Motzei Shabbat:
+     * Shabbat gets the median of Sunday–Thursday; Friday the median, or what was walked if that is more.
+     */
+    suspend fun stepsFor(d: Long): Int {
+        val st = day(d)
+        if (st.stepsManual == true) return st.steps
+        val dow = Days.dow(d)   // 5 = Friday, 6 = Shabbat
+        if (dow != 5 && dow != 6) return st.steps
+        val sun = d - (if (dow == 5) 5 else 6)
+        val med = Points.median(dao.dayStates(sun, sun + 4).map { it.steps })
+        return if (dow == 6) med else maxOf(st.steps, med)
+    }
+
+    fun actPoints(a: Activity, kg: Double) = Points.activityPoints(a.type, a.intensity ?: 1, a.minutes, kg, a.kcal)
+
+    suspend fun addActivity(d: Long, type: String, minutes: Int, label: String, intensity: Int = 1, source: String = "MANUAL", kcal: Double? = null) {
         val p = profile()
         val kg = weightOn(p, d)
         dao.insertActivity(
             Activity(
-                day = d, type = type, minutes = minutes, label = label.ifBlank { Points.activityName(type) },
-                points = Points.activityPoints(type, minutes, kg), stepsCovered = Points.stepsPerMinute(type) * minutes
+                day = d, type = type, minutes = minutes, label = label.ifBlank { Points.activityName(type) + " · " + Points.INTENSITY[intensity.coerceIn(0, 2)] },
+                points = Points.activityPoints(type, intensity, minutes, kg, kcal), stepsCovered = Points.stepsPerMinute(type, intensity) * minutes,
+                intensity = intensity, kcal = kcal, source = source
             )
         )
         changed()
+    }
+
+    /** A workout from the watch (Health Connect); replaces the same workout if it was already synced. */
+    suspend fun syncWorkout(d: Long, extId: String, type: String, minutes: Int, kcal: Double?, steps: Int, label: String) {
+        val p = profile()
+        val kg = weightOn(p, d)
+        val old = dao.allActivities().firstOrNull { it.extId == extId }
+        val a = Activity(
+            id = old?.id ?: 0, day = d, type = type, minutes = minutes, label = label,
+            points = Points.activityPoints(type, 1, minutes, kg, kcal), stepsCovered = steps, intensity = 1, kcal = kcal,
+            source = "GARMIN", extId = extId
+        )
+        if (old == null) dao.insertActivity(a) else if (old != a) dao.updateActivity(a)
     }
 
     suspend fun deleteActivity(a: Activity) { dao.deleteActivity(a); changed() }
@@ -320,8 +375,18 @@ class Repo(private val ctx: Context) {
         dao.saveWeight(Weight(d, kg, photo ?: old?.photo))
         val p = profile()
         for (a in dao.activities(d, d + 3650)) {
-            val pts = Points.activityPoints(a.type, a.minutes, weightOn(p, a.day))
-            if (pts != a.points) { dao.deleteActivity(a); dao.insertActivity(a.copy(points = pts)) }
+            val pts = actPoints(a, weightOn(p, a.day))
+            if (pts != a.points) dao.updateActivity(a.copy(points = pts))
+        }
+        changed()
+    }
+
+    suspend fun deleteWeight(w: Weight) {
+        dao.deleteWeight(w)
+        val p = profile()
+        for (a in dao.activities(w.day, w.day + 3650)) {
+            val pts = actPoints(a, weightOn(p, a.day))
+            if (pts != a.points) dao.updateActivity(a.copy(points = pts))
         }
         changed()
     }
@@ -343,16 +408,10 @@ class Repo(private val ctx: Context) {
             dailyByDay[d] = dailyFor(p, d, kg, colorOn(p, d))
             val dl = logs.filter { it.day == d }
             val st = days[d]
-            used[d] = if (dl.isEmpty() && st?.estimate != null) st.estimatePoints else {
-                // behind the scenes: the day's exact total, rounded once – used only if it is lower
-                val shown = dl.sumOf { it.points }
-                val exact = Points.round75(dl.filter { !it.zero }.sumOf { it.raw ?: Points.raw(nutrOf(it)) })
-                minOf(shown, exact)
-            }
+            used[d] = if (dl.isEmpty() && st?.estimate != null) st.estimatePoints else dl.sumOf { it.points }
             if (dl.isNotEmpty() || st?.closed == true || st?.estimate != null) documented += d
             val a = acts.filter { it.day == d }
-            activity[d] = a.sumOf { Points.activityPoints(it.type, it.minutes, kg) } +
-                Points.stepPoints(st?.steps ?: 0, a.sumOf { it.stepsCovered }, kg)
+            activity[d] = a.sumOf { actPoints(it, kg) } + Points.stepPoints(stepsFor(d), a.sumOf { it.stepsCovered }, kg)
         }
         return WeekMath.compute(ws, day, dailyByDay, r.weeklyPoints, used, activity, documented)
     }
