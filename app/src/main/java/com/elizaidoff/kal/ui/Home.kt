@@ -112,36 +112,30 @@ fun Segmented(items: List<String>, sel: Int, onSel: (Int) -> Unit) {
 private fun WeekStrip(w: WeekCalc, sel: Long, today: Long, lastAllowed: Long, onSel: (Long) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(18.dp)).background(Color.White)
-            .border(1.dp, Line, RoundedCornerShape(18.dp)).padding(vertical = 6.dp),
+            .border(1.dp, Line, RoundedCornerShape(18.dp)).padding(vertical = 6.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(26.dp).clickable { onSel(sel - 7) }, contentAlignment = Alignment.Center) { Icon(Icons.Filled.ChevronRight, "שבוע קודם", tint = Soft) }
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
-            for (d in w.weekStart..w.weekStart + 6) {
-                val enabled = d <= lastAllowed
-                val isSel = d == sel
-                val dot = d in w.documented && d <= today && BlueDot.inZone(w.usedByDay[d] ?: 0, w.dailyByDay[d] ?: w.daily)
-                Column(
-                    Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled) { onSel(d) }.padding(horizontal = 2.dp, vertical = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        Modifier.size(width = 38.dp, height = 46.dp).clip(RoundedCornerShape(12.dp))
-                            .border(if (isSel) 2.dp else 0.dp, if (isSel) Teal else Color.Transparent, RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(Days.date(d).dayOfMonth.toString(), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
-                                color = when { !enabled -> Color(0xFFB7C0D8); isSel || d == today -> Teal; else -> Ink })
-                            Text(Days.shortName(d), fontSize = 11.sp, color = if (enabled) Soft else Color(0xFFB7C0D8))
-                        }
-                    }
-                    Box(Modifier.padding(top = 3.dp).size(5.dp).clip(CircleShape).background(if (dot) Teal else Color.Transparent))
-                }
+        Box(Modifier.width(20.dp).height(40.dp).clickable { onSel(sel - 7) }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.ChevronRight, "שבוע קודם", tint = Soft, modifier = Modifier.size(18.dp))
+        }
+        for (d in w.weekStart..w.weekStart + 6) {
+            val enabled = d <= lastAllowed
+            val isSel = d == sel
+            val dot = d in w.documented && d <= today && BlueDot.inZone(w.usedByDay[d] ?: 0, w.dailyByDay[d] ?: w.daily)
+            Column(
+                Modifier.weight(1f).padding(horizontal = 2.dp).clip(RoundedCornerShape(12.dp))
+                    .border(if (isSel) 2.dp else 0.dp, if (isSel) Teal else Color.Transparent, RoundedCornerShape(12.dp))
+                    .clickable(enabled = enabled) { onSel(d) }.padding(vertical = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(Days.date(d).dayOfMonth.toString(), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1, softWrap = false,
+                    color = when { !enabled -> Color(0xFFB7C0D8); isSel || d == today -> Teal; else -> Ink })
+                Text(Days.shortName(d), fontSize = 11.sp, maxLines = 1, color = if (enabled) Soft else Color(0xFFB7C0D8))
+                Box(Modifier.padding(top = 2.dp).size(5.dp).clip(CircleShape).background(if (dot) Teal else Color.Transparent))
             }
         }
-        Box(Modifier.size(26.dp).clickable(enabled = sel + 1 <= lastAllowed) { onSel(minOf(lastAllowed, sel + 7)) }, contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.ChevronLeft, "שבוע הבא", tint = Soft)
+        Box(Modifier.width(20.dp).height(40.dp).clickable(enabled = sel + 1 <= lastAllowed) { onSel(minOf(lastAllowed, sel + 7)) }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.ChevronLeft, "שבוע הבא", tint = Soft, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -210,13 +204,13 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc, p: Profile, streak: Int) 
         Text("חדש בשבילך", Modifier.padding(20.dp, 10.dp, 20.dp, 6.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Soft)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             for ((ic, label, go) in chips) Column(
-                Modifier.padding(horizontal = 4.dp).width(96.dp).clip(RoundedCornerShape(14.dp)).background(Color.White)
-                    .border(1.dp, Line, RoundedCornerShape(14.dp)).clickable { go() }.padding(vertical = 10.dp, horizontal = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                Modifier.padding(horizontal = 4.dp).size(width = 104.dp, height = 88.dp).clip(RoundedCornerShape(14.dp)).background(Color.White)
+                    .border(1.dp, Line, RoundedCornerShape(14.dp)).clickable { go() }.padding(horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
             ) {
                 Box(Modifier.size(30.dp).clip(CircleShape).background(Sky), contentAlignment = Alignment.Center) { Ic(ic, Teal, 17) }
                 Gap(4)
-                Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink, textAlign = TextAlign.Center, lineHeight = 13.sp)
+                Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink, textAlign = TextAlign.Center, lineHeight = 13.sp, maxLines = 2, minLines = 2)
             }
         }
         Gap(10)
