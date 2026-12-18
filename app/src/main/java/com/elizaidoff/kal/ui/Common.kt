@@ -9,6 +9,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,17 +54,22 @@ import java.io.File
 
 // WW-like palette: royal blue accent, deep navy header
 // light, blue-only palette (no grey, no dark navy)
-val Teal = Color(0xFF2563EB)        // accent blue: buttons, ring, links
-val TealLight = Color(0xFF93C5FD)
-val Navy = Color(0xFF4F8BF7)        // header card: light blue
-val HeaderDeep = Color(0xFF3A6FE8)  // lower end of the header gradient (still a light, clear blue)
-val Sky = Color(0xFFE6F0FF)         // soft tiles
+// WW 2026 look: white / ice-blue surfaces, royal blue for the main card and buttons, dark navy points badges
+val Teal = Color(0xFF0A2CD8)        // royal blue: buttons, links, selected things
+val TealLight = Color(0xFFB7C6FF)
+val Navy = Color(0xFF0A2CD8)        // main card / headers: royal blue
+val HeaderDeep = Color(0xFF021C9E)  // lower end of the royal gradient
+val Ink = Color(0xFF0A1538)         // dark navy text and points badges
+val Sky = Color(0xFFEEF2FF)         // tinted cards and icon circles
+val Line = Color(0xFFDCE4F7)        // card borders
+val Ok = Color(0xFF16A34A)
 val Warm = Color(0xFFF59E0B)
-val Soft = Color(0xFF6B7280)
+val Soft = Color(0xFF5B6785)
 
 private val Light: ColorScheme = lightColorScheme(
     primary = Teal, onPrimary = Color.White, secondary = TealLight, tertiary = Warm,
-    background = Color(0xFFF5F9FF), surface = Color.White, surfaceVariant = Color(0xFFEAF2FF)
+    background = Color(0xFFF3F6FF), surface = Color.White, surfaceVariant = Sky,
+    onBackground = Ink, onSurface = Ink
 )
 private val Dark: ColorScheme = darkColorScheme(
     primary = TealLight, onPrimary = Color.Black, secondary = Teal, tertiary = Warm
@@ -128,24 +134,24 @@ fun SectionCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) 
         modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(1.dp)
+        border = BorderStroke(1.dp, Line),
+        elevation = CardDefaults.cardElevation(0.dp)
     ) { Column(Modifier.padding(16.dp)) { content() } }
 }
 
 @Composable
-fun Title(t: String) = Text(t, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+fun Title(t: String) = Text(t, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
 
 @Composable
 fun Sub(t: String) = Text(t, fontSize = 13.sp, color = Soft)
 
 @Composable
 fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
-    val bg = if (selected) Teal else MaterialTheme.colorScheme.surfaceVariant
-    val fg = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
     Box(
-        Modifier.padding(3.dp).clip(RoundedCornerShape(14.dp)).background(bg).clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-    ) { Text(text, color = fg, fontSize = 14.sp) }
+        Modifier.padding(3.dp).clip(RoundedCornerShape(50)).background(if (selected) Sky else Color.White)
+            .border(1.5.dp, if (selected) Teal else Line, RoundedCornerShape(50)).clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) { Text(text, color = if (selected) Teal else Ink, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold) }
 }
 
 @Composable
@@ -159,10 +165,16 @@ fun NumField(label: String, value: String, onChange: (String) -> Unit, modifier:
 
 @Composable
 fun PointsBadge(p: Int, zero: Boolean = false) {
+    PtsCircle(if (zero) 0 else p, 32)
+}
+
+/** WW points badge: dark navy circle with the number (green for ZeroPoint). */
+@Composable
+fun PtsCircle(p: Int, sizeDp: Int = 32) {
     Box(
-        Modifier.clip(RoundedCornerShape(10.dp)).background(if (zero) Color(0xFFDCFCE7) else Color(0xFFE0F2F1))
-            .padding(horizontal = 9.dp, vertical = 3.dp)
-    ) { Text(if (zero) "0" else p.toString(), fontWeight = FontWeight.Bold, color = if (zero) Color(0xFF15803D) else Teal) }
+        Modifier.size(sizeDp.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (p == 0) Color(0xFFDCFCE7) else Ink),
+        contentAlignment = Alignment.Center
+    ) { Text(p.toString(), fontWeight = FontWeight.ExtraBold, fontSize = (sizeDp * 0.42).sp, color = if (p == 0) Color(0xFF15803D) else Color.White) }
 }
 
 @Composable

@@ -124,9 +124,9 @@ object Points {
         return type(type).spm[intensity.coerceIn(0, 2)]
     }
 
-    /** Active (above resting) calories of an activity. */
+    /** Calories of an activity (MET × weight × hours), the way WW members' reports fit best. */
     fun activityKcal(type: String, intensity: Int, minutes: Int, kg: Double): Double =
-        max(0.0, met(type, intensity) - 1.0) * kg * minutes / 60.0
+        max(0.0, met(type, intensity)) * kg * minutes / 60.0
 
     fun activityPoints(type: String, intensity: Int, minutes: Int, kg: Double, kcal: Double? = null): Int =
         fromKcal(kcal ?: activityKcal(type, intensity, minutes, kg))
@@ -172,6 +172,7 @@ data class WeekCalc(
     val weekly: Int,
     val usedByDay: Map<Long, Int>,
     val activityByDay: Map<Long, Int>,
+    val dailyByDay: Map<Long, Int>,
     val rolloverByDay: Map<Long, Int>,
     val bankLeft: Int,
     val todayUsed: Int,
@@ -208,7 +209,7 @@ object WeekMath {
         }
         val tu = used[today] ?: 0
         return WeekCalc(
-            weekStart, daily, weekly, used, activity, roll, bank, tu, max(0, daily - tu), documented
+            weekStart, daily, weekly, used, activity, dailyByDay, roll, bank, tu, max(0, daily - tu), documented
         )
     }
 }
@@ -232,4 +233,10 @@ object Streak {
         }
         return count
     }
+}
+
+
+/** WW Healthy Eating Zone ("blue dot"): a documented day from 8 under to 10 over the daily budget. */
+object BlueDot {
+    fun inZone(used: Int, daily: Int) = used >= daily - 8 && used <= daily + 10
 }

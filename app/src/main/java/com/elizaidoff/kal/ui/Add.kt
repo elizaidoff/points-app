@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -30,12 +31,15 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -87,10 +92,14 @@ import kotlin.math.roundToInt
 
 @Composable
 fun TopBar(title: String, nav: Nav, action: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { nav.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "חזרה") }
-        Text(title, Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.Bold)
-        action()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(36.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .border(1.5.dp, Ink, androidx.compose.foundation.shape.CircleShape).clickable { nav.back() },
+            contentAlignment = Alignment.Center
+        ) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "חזרה", tint = Ink, modifier = Modifier.size(20.dp)) }
+        Text(title, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Box(Modifier.widthIn(min = 36.dp)) { action() }
     }
 }
 
@@ -210,32 +219,53 @@ fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int, action: String? = null
         if (action == "SCAN") { nav.stack[nav.stack.size - 1] = Scr.Add(day, meal); scan() }
     }
     var tab by remember { mutableStateOf(0) }
+    var quickOpen by remember { mutableStateOf(false) }
+    if (quickOpen) QuickPointsDialog({ quickOpen = false }) { pts, name, m -> scope.launch { repo.quickPoints(day, m, pts, name); toast(ctx, "נוספו $pts נקודות"); nav.back() }; quickOpen = false }
     Column(Modifier.fillMaxSize().imePadding()) {
-        TopBar(Repo.mealName(meal) + if (day != Days.today()) " · " + Days.label(day) else "", nav)
-        // search bar with barcode and camera, like WW
-        OutlinedTextField(
-            q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            placeholder = { Text("חיפוש") }, singleLine = true, shape = RoundedCornerShape(28.dp),
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
-            trailingIcon = {
-                Row {
-                    IconButton(onClick = { scan() }) { Icon(Icons.Filled.QrCodeScanner, "ברקוד", tint = Teal) }
-                    IconButton(onClick = { shoot("LABEL") }) { Icon(Icons.Filled.CameraAlt, "צילום תווית", tint = Teal) }
-                }
+        // WW track sheet: + quick add, meal and date in the middle, close
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { quickOpen = true }) { Icon(Icons.Filled.Add, "הוספה מהירה", tint = Ink) }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(Repo.mealName(meal), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                Text(dateTitle(day), fontSize = 12.sp, color = Soft)
             }
-        )
+            IconButton(onClick = { nav.back() }) { Icon(Icons.Filled.Close, "סגירה", tint = Ink) }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                q, { q = it }, Modifier.weight(1f),
+                placeholder = { Text("חיפוש מזון") }, singleLine = true, shape = RoundedCornerShape(50),
+                leadingIcon = { Icon(Icons.Filled.Search, null, tint = Soft) },
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Line, focusedContainerColor = Color.White, unfocusedContainerColor = Color.White)
+            )
+            HGap(6)
+            Box(Modifier.size(46.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White).border(1.dp, Line, androidx.compose.foundation.shape.CircleShape).clickable { scan() }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.QrCodeScanner, "ברקוד", tint = Ink)
+            }
+            HGap(6)
+            Box(Modifier.size(46.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White).border(1.dp, Line, androidx.compose.foundation.shape.CircleShape).clickable { nav.go(Scr.Chat(day, meal)) }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.CameraAlt, "צילום צלחת", tint = Ink)
+            }
+        }
+        Gap(8)
         busy?.let {
             Row(Modifier.padding(16.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp); HGap(); Text(it)
             }
         }
         val tabs = listOf("נפוצים", "אחרונים", "ארוחות", "שלי", "הכל")
-        if (q.isBlank()) androidx.compose.material3.ScrollableTabRow(
-            selectedTabIndex = tab, edgePadding = 12.dp, containerColor = MaterialTheme.colorScheme.background,
-            contentColor = Teal, divider = {}
+        if (q.isBlank()) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(50)).background(Color(0xFFE5ECFB)).padding(3.dp)
         ) {
-            tabs.forEachIndexed { i, tt -> androidx.compose.material3.Tab(selected = tab == i, onClick = { tab = i }, text = { Text(tt) }) }
+            tabs.forEachIndexed { i, tt ->
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (tab == i) Color.White else Color.Transparent)
+                        .clickable { tab = i }.padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) { Text(tt, color = if (tab == i) Ink else Soft, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+            }
         }
+        Gap(6)
         val r = ranked
         LazyColumn(Modifier.weight(1f)) {
             matches?.let { ms ->
@@ -315,20 +345,27 @@ fun FoodRowAuto(repo: Repo, f: Food, day: Long, onOpen: () -> Unit, onQuick: () 
 
 @Composable
 fun FoodRow(f: Food, pts: Pair<Int, String>?, onOpen: () -> Unit, onQuick: () -> Unit) {
+    // WW card: points circle, name and amount, round + that turns into a green check once added
+    var added by remember(f.id) { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clickable { onOpen() }.padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp))
+            .background(Sky).border(1.dp, Color(0xFFDCE5FF), RoundedCornerShape(16.dp))
+            .clickable { onOpen() }.padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        PtsCircle(pts?.first ?: 0, 32)
+        HGap(10)
         Column(Modifier.weight(1f)) {
-            Text(f.name, fontSize = 16.sp)
-            pts?.let { Sub(it.second) }
+            Text(f.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ink, maxLines = 2)
+            pts?.let { Text(it.second, fontSize = 12.sp, color = Soft) }
         }
-        pts?.let { PointsBadge(it.first) }
-        IconButton(onClick = onQuick) {
-            Box(Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(Teal), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Add, "רישום מהיר", tint = Color.White)
-            }
-        }
+        Box(
+            Modifier.size(32.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .background(if (added) Ok else Color.White)
+                .border(1.5.dp, if (added) Ok else Teal, androidx.compose.foundation.shape.CircleShape)
+                .clickable { if (!added) { added = true; onQuick() } },
+            contentAlignment = Alignment.Center
+        ) { Icon(if (added) Icons.Filled.Check else Icons.Filled.Add, "רישום מהיר", tint = if (added) Color.White else Teal, modifier = Modifier.size(20.dp)) }
     }
 }
 
@@ -382,13 +419,24 @@ fun LogScreen(repo: Repo, nav: Nav, foodId: Long, day: Long, meal: Int, entryId:
     Column(Modifier.fillMaxSize().imePadding()) {
         TopBar(if (editing != null) "עריכה" else f.name, nav) { TextButton(onClick = { nav.go(Scr.Edit(f.id, null, null)) }) { Text("פרטי מאכל") } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                    Text(f.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Text(if (zero) "0" else p.toString(), fontSize = 48.sp, fontWeight = FontWeight.Black, color = Teal)
-                    Sub(if (zero) "ZeroPoint" else "נקודות · ${n.kcal.roundToInt()} קלוריות · ${n.protein.roundToInt()} ג' חלבון · ${fmt1(n.fiber)} ג' סיבים")
-                    
+            // WW food detail: big points circle, name, then amount and nutrition
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color.White).border(1.dp, Line, RoundedCornerShape(22.dp)).padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (zero) Color(0xFFDCFCE7) else Ink), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(if (zero) "0" else p.toString(), fontSize = 28.sp, fontWeight = FontWeight.Black, color = if (zero) Color(0xFF15803D) else Color.White)
+                        Text("נקודות", fontSize = 10.sp, color = if (zero) Color(0xFF15803D) else Color(0xDDFFFFFF))
+                    }
                 }
+                Gap(10)
+                Text(f.name, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Sub(if (zero) "ZeroPoint · לא צריך לספור" else "${n.kcal.roundToInt()} קלוריות")
+                val ed0 = editing
+                if (ed0 != null && (f.source == "AI" || f.source == "RECIPE")) TextButton(onClick = {
+                    nav.go(Scr.Chat(ed0.day, ed0.meal, text = f.name + " " + ed0.amountLabel, replaceId = ed0.id))
+                }) { Text("חשב מחדש בצ'אט", color = Teal, fontWeight = FontWeight.Bold) }
             }
             Gap(16)
             Title("גודל")
@@ -415,6 +463,16 @@ fun LogScreen(repo: Repo, nav: Nav, foodId: Long, day: Long, meal: Int, entryId:
             Gap(10)
             Sub("ארוחה")
             Row { for (m in 0..3) Chip(Repo.mealName(m), mealSel == m) { mealSel = m } }
+            Gap(12)
+            SectionCard(Modifier.padding(0.dp)) {
+                Title("ערכים תזונתיים")
+                for ((lbl, v) in listOf("קלוריות" to "${n.kcal.roundToInt()}", "שומן" to fmt1(n.fat.roundToInt().toDouble()) + " ג׳",
+                    "שומן רווי" to fmt1((n.satFat * 10).roundToInt() / 10.0) + " ג׳", "פחמימות" to "${n.carbs.roundToInt()} ג׳",
+                    "סיבים" to fmt1((n.fiber * 10).roundToInt() / 10.0) + " ג׳", "סוכר" to "${n.sugar.roundToInt()} ג׳",
+                    "סוכר מוסף" to fmt1((n.added * 10).roundToInt() / 10.0) + " ג׳", "חלבון" to "${n.protein.roundToInt()} ג׳")) {
+                    RowSB { Text(lbl, fontSize = 14.sp, color = Soft); Text(v, fontWeight = FontWeight.Bold, color = Ink) }
+                }
+            }
         }
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             val ed = editing
@@ -438,7 +496,8 @@ fun LogScreen(repo: Repo, nav: Nav, foodId: Long, day: Long, meal: Int, entryId:
                     }
                 },
                 modifier = Modifier.weight(1f)
-            ) { Text((if (ed != null) "שמור שינויים · " else "תעד · ") + "$p נקודות", fontSize = 17.sp) }
+            , shape = RoundedCornerShape(50), contentPadding = PaddingValues(vertical = 14.dp)
+            ) { Text((if (ed != null) "שמור שינויים · " else "תעד ") + "$p נקודות", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold) }
         }
     }
 }
@@ -584,7 +643,7 @@ fun EditFoodScreen(repo: Repo, nav: Nav, s: Scr.Edit) {
 private data class Msg(val fromUser: Boolean, val text: String, val result: EstimateResult? = null)
 
 @Composable
-fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean, initial: String = "") {
+fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean, initial: String = "", replaceId: Long = 0) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val ai = remember { AiSettings(ctx) }
@@ -665,7 +724,7 @@ fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean, ini
                             .padding(12.dp)
                     ) {
                         Text(m.text, color = if (m.fromUser) Color.White else Color(0xFF1F2937), fontSize = 15.sp)
-                        m.result?.let { r -> EstimateCard(repo, nav, r, day, meal, shabbat) }
+                        m.result?.let { r -> EstimateCard(repo, nav, r, day, meal, shabbat, replaceId) }
                     }
                 }
             }
@@ -685,92 +744,169 @@ fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean, ini
     }
 }
 
+/** Values of an AI nutrient block as Nutr (missing fields estimated, never 0). */
+private fun aiNutr(n: com.elizaidoff.kal.ai.AiNutr) = Nutr(
+    n.kcal, n.protein, n.carbs, n.sugar ?: (n.carbs * 0.3), n.fat, n.satFat ?: (n.fat * 0.4),
+    n.fiber ?: 0.0, n.addedSugar ?: (n.sugar ?: (n.carbs * 0.3)), n.alcohol ?: 0.0
+)
+
+/** Editable state of one eaten item in the chat card. */
+private class ItemState(val item: com.elizaidoff.kal.ai.AiItem) {
+    var dish by mutableStateOf(item.kind == "DISH")
+    var grams by mutableStateOf((if (item.grams > 0) item.grams else 100.0).roundToInt().toString())
+    val checked = mutableStateListOf(*item.ingredients.map { it.checked }.toTypedArray())
+    val share = mutableStateListOf(*item.ingredients.map { fmt1(it.share) }.toTypedArray())
+    var inGrams by mutableStateOf(false)
+    val baseG get() = if (item.grams > 0) item.grams else 100.0
+    val g get() = num(grams) ?: baseG
+
+    /** grams of each ingredient: shares of the checked ones, scaled to the portion weight */
+    fun ingGrams(): List<Double> {
+        val sh = item.ingredients.indices.map { i -> if (checked[i]) (num(share[i]) ?: 0.0).coerceAtLeast(0.0) else 0.0 }
+        if (inGrams) return sh
+        val sum = sh.sum()
+        return if (sum <= 0) sh.map { 0.0 } else sh.map { it / sum * g }
+    }
+
+    /** nutrients that count (ZeroPoint ingredients left out for a dish) and the points */
+    fun counted(color: String): Pair<Nutr, Int> {
+        if (!dish) {
+            val zero = item.zeroColors.contains(color)
+            val n = aiNutr(item.nutr).times(g / baseG)
+            return n to if (zero) 0 else Points.smart(n)
+        }
+        val gs = ingGrams()
+        var n = Nutr()
+        item.ingredients.forEachIndexed { i, ing -> if (gs[i] > 0 && !ing.zeroColors.contains(color)) n += aiNutr(ing.per100).times(gs[i] / 100.0) }
+        return n to Points.smart(n)
+    }
+    fun totalGrams() = if (dish && inGrams) ingGrams().sum() else g
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EstimateCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, meal: Int, shabbat: Boolean) {
+private fun EstimateCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, meal: Int, shabbat: Boolean, replaceId: Long = 0) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var color by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(day) { color = repo.rule(day).color }
-    // grams per component, editable before logging
-    val gramsEdit = remember(r) { mutableStateListOf(*r.items.map { (if (it.grams > 0) it.grams else 100.0).roundToInt().toString() }.toTypedArray()) }
+    if (r.activities.isNotEmpty()) ActivityCard(repo, r.activities, day)
     val c = color ?: return
     if (r.isRecipe && r.items.isNotEmpty()) { RecipeCard(repo, nav, r, day, meal, c); return }
-    fun baseG(i: com.elizaidoff.kal.ai.AiItem) = if (i.grams > 0) i.grams else 100.0
-    /** nutrients of the AI portion */
-    fun nutrOf(i: com.elizaidoff.kal.ai.AiItem) = Nutr(
-        i.nutr.kcal, i.nutr.protein, i.nutr.carbs, i.nutr.sugar ?: (i.nutr.carbs * 0.3), i.nutr.fat, i.nutr.satFat ?: (i.nutr.fat * 0.4),
-        i.nutr.fiber ?: 0.0, i.nutr.addedSugar ?: (i.nutr.sugar ?: (i.nutr.carbs * 0.3)), i.nutr.alcohol ?: 0.0
-    )
-    val rows = r.items.mapIndexed { idx, i ->
-        val g = num(gramsEdit.getOrNull(idx) ?: "") ?: baseG(i)
-        val n = nutrOf(i).times(g / baseG(i))
-        val z = i.zeroColors.contains(c)
-        Triple(i, z, if (z) 0 else Points.smart(n))
-    }
-    val total = rows.sumOf { it.third }
-    var done by remember { mutableStateOf(false) }
+    if (r.items.isEmpty()) return
+    val states = remember(r) { r.items.map { ItemState(it) } }
+    var done by remember(r) { mutableStateOf(false) }
+    val total = states.sumOf { it.counted(c).second }
     Gap(8)
-    if (r.activities.isNotEmpty()) ActivityCard(repo, r.activities, day)
-    if (rows.isEmpty()) return
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp)) {
-        Text(r.name, fontWeight = FontWeight.Bold)
-        rows.forEachIndexed { idx, (i, z, p) ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(i.name, fontSize = 14.sp); Sub(i.amount + if (z) " · ZeroPoint" else "") }
+    Column(Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, Line, RoundedCornerShape(16.dp)).padding(12.dp)) {
+        for (st in states) {
+            val i = st.item
+            val pts = st.counted(c).second
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PtsCircle(pts, 34); HGap(10)
+                Column(Modifier.weight(1f)) {
+                    Text(i.name, fontWeight = FontWeight.Bold, color = Ink)
+                    Text(i.amount + if (!st.dish && i.zeroColors.contains(c)) " · ZeroPoint" else "", fontSize = 12.sp, color = Soft)
+                }
+                if (i.ingredients.isNotEmpty()) Row {
+                    Chip("מתכון", st.dish) { st.dish = true }
+                    Chip("מוצר", !st.dish) { st.dish = false }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
-                    gramsEdit[idx], { v -> gramsEdit[idx] = v.filter { ch -> ch.isDigit() || ch == '.' } },
-                    Modifier.width(84.dp), singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                    if (st.dish && st.inGrams) st.totalGrams().roundToInt().toString() else st.grams,
+                    { v -> if (!(st.dish && st.inGrams)) st.grams = v.filter { ch -> ch.isDigit() || ch == '.' } },
+                    Modifier.width(130.dp), singleLine = true, readOnly = st.dish && st.inGrams,
+                    label = { Text("משקל המנה", fontSize = 11.sp) },
                     suffix = { Text(if (com.elizaidoff.kal.logic.Sizes.unit(i.name) == "גרם") "ג׳" else "מ״ל", fontSize = 11.sp) },
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
                 )
-                HGap(6)
-                PointsBadge(p, z)
+                HGap()
+                if (st.dish) Row {
+                    Chip("אחוזים", !st.inGrams) {
+                        if (st.inGrams) { val gs = st.ingGrams(); val sum = gs.sum(); if (sum > 0) { st.grams = sum.roundToInt().toString(); gs.forEachIndexed { k, v -> st.share[k] = fmt1((v / sum * 100).roundToInt().toDouble()) } }; st.inGrams = false }
+                    }
+                    Chip("גרמים", st.inGrams) {
+                        if (!st.inGrams) { val gs = st.ingGrams(); gs.forEachIndexed { k, v -> if (st.checked[k]) st.share[k] = v.roundToInt().toString() }; st.inGrams = true }
+                    }
+                }
             }
+            if (st.dish) {
+                Text("סמן מה היה במנה:", fontSize = 12.sp, color = Soft, modifier = Modifier.padding(top = 4.dp))
+                i.ingredients.forEachIndexed { k, ing ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(st.checked[k], { v -> st.checked[k] = v })
+                        Text(ing.name + if (ing.zeroColors.contains(c)) " · 0" else "", Modifier.weight(1f), fontSize = 14.sp,
+                            color = if (st.checked[k]) Ink else Soft)
+                        if (st.checked[k]) OutlinedTextField(
+                            st.share[k], { v -> st.share[k] = v.filter { ch -> ch.isDigit() || ch == '.' } },
+                            Modifier.width(92.dp), singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
+                            suffix = { Text(if (st.inGrams) "ג׳" else "%", fontSize = 11.sp) },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Line)
         }
-        Text("$total נקודות", fontSize = 26.sp, fontWeight = FontWeight.Black, color = Teal)
-        Sub("ביטחון " + r.confidence)
-        if (!done && rows.isNotEmpty()) Row {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("$total נקודות", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Teal, modifier = Modifier.weight(1f))
+            if (r.confidence.isNotBlank()) Sub("ביטחון " + r.confidence)
+        }
+        if (!done) Row {
             Button(onClick = {
                 scope.launch {
                     val all = repo.dao.foods()
-                    rows.forEachIndexed { idx, (i, _, _) ->
-                        val g0 = baseG(i)
-                        val g = num(gramsEdit[idx]) ?: g0
-                        val k = 100.0 / g0
-                        val n = nutrOf(i)
-                        val existing = all.firstOrNull { it.name == i.name }
-                        val f = existing ?: repo.dao.food(repo.saveFood(
-                            Food(name = i.name, kcal = n.kcal * k, protein = n.protein * k, carbs = n.carbs * k, sugar = n.sugar * k,
-                                fat = n.fat * k, satFat = n.satFat * k, zero = i.zeroColors, source = "AI", approx = true, icon = i.icon,
-                                fiber = n.fiber * k, addedSugar = n.added * k, alcohol = n.alcohol * k),
-                            listOf(i.amount.ifBlank { "מנה" } to g0)
-                        ))!!
-                        repo.logFood(day, meal, f, null, 1.0, g, emptyList())
+                    for (st in states) {
+                        val i = st.item
+                        val g = st.totalGrams().coerceAtLeast(1.0)
+                        if (st.dish) {
+                            // a dish: its counted values (ZeroPoint ingredients left out) spread over the whole portion weight
+                            val (n, _) = st.counted(c)
+                            val k = 100.0 / g
+                            val f = Food(name = i.name, kcal = n.kcal * k, protein = n.protein * k, carbs = n.carbs * k, sugar = n.sugar * k,
+                                fat = n.fat * k, satFat = n.satFat * k, fiber = n.fiber * k, addedSugar = n.added * k, alcohol = n.alcohol * k,
+                                zero = "", source = "RECIPE", approx = true, icon = i.icon)
+                            val existing = all.firstOrNull { it.name == i.name && it.source == "RECIPE" }
+                            val id = if (existing != null) { repo.dao.updateFood(f.copy(id = existing.id)); existing.id } else repo.saveFood(f, listOf("מנה" to g))
+                            repo.logFood(day, meal, repo.dao.food(id)!!, null, 1.0, g, emptyList())
+                        } else {
+                            val n = aiNutr(i.nutr); val k = 100.0 / st.baseG
+                            val existing = all.firstOrNull { it.name == i.name }
+                            val fd = existing ?: repo.dao.food(repo.saveFood(
+                                Food(name = i.name, kcal = n.kcal * k, protein = n.protein * k, carbs = n.carbs * k, sugar = n.sugar * k,
+                                    fat = n.fat * k, satFat = n.satFat * k, zero = i.zeroColors, source = "AI", approx = true, icon = i.icon,
+                                    fiber = n.fiber * k, addedSugar = n.added * k, alcohol = n.alcohol * k),
+                                listOf(i.amount.ifBlank { "מנה" } to st.baseG)
+                            ))!!
+                            repo.logFood(day, meal, fd, null, 1.0, g, emptyList())
+                        }
                     }
-                    if (rows.size >= 2 && !shabbat && repo.dao.meals().none { it.name == r.name }) {
-                        val logs = repo.dao.logs(day).sortedByDescending { it.createdAt }.take(rows.size)
+                    if (replaceId > 0) repo.dao.logById(replaceId)?.let { repo.deleteLog(it) }
+                    if (states.size >= 2 && !shabbat && replaceId == 0L && repo.dao.meals().none { it.name == r.name }) {
+                        val logs = repo.dao.logs(day).sortedByDescending { it.createdAt }.take(states.size)
                         repo.saveMealFrom(r.name, logs, false)
                     }
                     done = true
-                    toast(ctx, "נרשם ונשמר")
+                    toast(ctx, if (replaceId > 0) "עודכן" else "נרשם")
                     nav.home()
                 }
-            }) { Text("תעד") }
+            }, shape = RoundedCornerShape(50)) { Text(if (replaceId > 0) "עדכן את הרישום" else "תעד $total נקודות") }
             HGap()
-            if (rows.size == 1) OutlinedButton(onClick = {
-                val (i, _, _) = rows[0]
-                val g = baseG(i); val n = nutrOf(i); val k = 100.0 / g
+            if (states.size == 1 && !states[0].dish) OutlinedButton(onClick = {
+                val i = states[0].item
+                val g = states[0].baseG; val n = aiNutr(i.nutr); val k = 100.0 / g
                 nav.go(Scr.Edit(null, day, meal, Prefill(
                     name = i.name, kcal = n.kcal * k, protein = n.protein * k, carbs = n.carbs * k, sugar = n.sugar * k,
                     fat = n.fat * k, satFat = n.satFat * k, fiber = n.fiber * k, addedSugar = n.added * k,
                     sizes = listOf(i.amount.ifBlank { "מנה" } to g), source = "AI", icon = i.icon,
                     note = "הערכה של ה-AI. אפשר לתקן לפני שמירה."
                 )))
-            }) { Text("תקן") }
+            }, shape = RoundedCornerShape(50)) { Text("תקן") }
         }
     }
 }
-
 
 /** Activities the user described in the chat: shown with their points, added with one tap. */
 @Composable

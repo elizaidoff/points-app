@@ -42,6 +42,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -312,6 +318,7 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
     var ob by remember { mutableStateOf(ai.openaiBase) }
     var om by remember { mutableStateOf(ai.openaiModel) }
     var paceMode by remember { mutableStateOf(com.elizaidoff.kal.logic.Plan.mode(ctx)) }
+    var wwMode by remember { mutableStateOf(com.elizaidoff.kal.logic.Plan.wwMode(ctx)) }
     var fixedKg by remember { mutableStateOf(com.elizaidoff.kal.logic.Plan.fixedKg(ctx)) }
     var pounds by remember { mutableStateOf(com.elizaidoff.kal.logic.Plan.pounds(ctx)) }
     var quickOn by remember { mutableStateOf(com.elizaidoff.kal.logic.Plan.quickOn(ctx)) }
@@ -360,7 +367,30 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
                 Title("התוכנית")
                 Sub("עכשיו: $daily")
                 Gap()
-                Sub("כמו WW היום: התקציב לפי חילוף החומרים שלך ומתעדכן לבד עם כל שקילה, 28 נקודות שבועיות, ורשימת 0 של 2025. כשתגיע ליעד יתווספו 6 נקודות ביום לשמירה.")
+                Sub("כמו WW היום: התקציב לפי חילוף החומרים שלך ומתעדכן לבד עם כל שקילה, ורשימת 0 של 2025.")
+                Gap(8)
+                Text("מצב", fontWeight = FontWeight.ExtraBold, color = Ink)
+                for ((m, desc) in listOf(
+                    "LOSE" to "ירידה במשקל בקצב יציב, עם 28 נקודות שבועיות",
+                    "MAINTAIN" to "שמירה על המשקל: 6 נקודות נוספות ביום",
+                    "ALLIN" to "ממוקד ומואץ: בלי נקודות שבועיות"
+                )) {
+                    val on = wwMode == m
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(if (on) Sky else Color.White)
+                            .border(1.5.dp, if (on) Teal else Line, RoundedCornerShape(16.dp))
+                            .clickable { com.elizaidoff.kal.logic.Plan.setWwMode(ctx, m); wwMode = m; repo.changed() }.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(com.elizaidoff.kal.logic.Plan.modeName(m), fontWeight = FontWeight.ExtraBold, color = Ink)
+                            Text(desc, fontSize = 12.sp, color = Soft)
+                        }
+                        Box(Modifier.size(20.dp).clip(CircleShape).border(2.dp, Teal, CircleShape), contentAlignment = Alignment.Center) {
+                            if (on) Box(Modifier.size(10.dp).clip(CircleShape).background(Teal))
+                        }
+                    }
+                }
                 Gap()
                 DayPicker("יום שקילה", pr.weighDay) { d -> save { it.copy(weighDay = d) } }
                 Gap()

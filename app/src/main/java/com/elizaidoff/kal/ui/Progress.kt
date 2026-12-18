@@ -36,9 +36,13 @@ fun ProgressScreen(repo: Repo, nav: Nav) {
     var steps by remember { mutableIntStateOf(0) }
     var past by remember { mutableStateOf<List<WeekCalc>>(emptyList()) }
     var weigh by remember { mutableStateOf(false) }
+    var whs by remember { mutableStateOf<com.elizaidoff.kal.logic.Whs?>(null) }
+    var whsPrev by remember { mutableStateOf<Int?>(null) }
     val today = Days.today()
     LaunchedEffect(t) {
         p = repo.profile(); ws = repo.dao.weights(); streak = repo.streak()
+        whs = com.elizaidoff.kal.logic.WhsCalc.compute(ctxp, repo, today)
+        whsPrev = com.elizaidoff.kal.logic.WhsCalc.compute(ctxp, repo, today - 7).score
         val cur = repo.week(today); w = cur
         steps = repo.dao.dayStates(cur.weekStart, cur.weekStart + 6).sumOf { it.steps }
         past = (1..4).map { repo.week(cur.weekStart - 7 * it) }
@@ -47,11 +51,39 @@ fun ProgressScreen(repo: Repo, nav: Nav) {
     val wk = w ?: return
     val cur = ws.lastOrNull()?.kg ?: pr.startWeightKg
     val lost = pr.startWeightKg - cur
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxWidth().background(Navy).padding(16.dp)) {
-            Text("ההתקדמות שלי", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Text("התקדמות", Modifier.fillMaxWidth().padding(14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
         LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                // Weight Health Score (WW): habits of the last 7 days, not the weight
+                val h = whs
+                if (h != null) Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(22.dp))
+                        .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFF1F47F5), HeaderDeep))).padding(16.dp)
+                ) {
+                    RowSB {
+                        Text("ציון בריאות המשקל", color = Color(0xD9FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("7 הימים האחרונים", color = Color(0xB3FFFFFF), fontSize = 11.sp)
+                    }
+                    Gap(10)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0x29FFFFFF)).border(1.5.dp, Color(0x59FFFFFF), RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(h.score?.toString() ?: "--", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black)
+                        }
+                        HGap(14)
+                        Column {
+                            Text(h.label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                            val prev = whsPrev; val sc = h.score
+                            if (prev != null && sc != null) Text((if (sc >= prev) "▲ " else "▼ ") + kotlin.math.abs(sc - prev) + " משבוע שעבר", color = Color(0xD9FFFFFF), fontSize = 12.sp)
+                        }
+                    }
+                    Gap(12)
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White).padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        WhsPart("תזונה", h.nutrition); WhsPart("פעילות", h.movement); WhsPart("שינה", h.sleep); WhsPart("שקילה", h.weighIn)
+                    }
+                }
+            }
             item {
                 SectionCard {
                     Title("השבוע")
@@ -67,13 +99,16 @@ fun ProgressScreen(repo: Repo, nav: Nav) {
             }
             item {
                 SectionCard {
-                    Title("ימים בתוך התקציב")
+                    RowSB {
+                        Title("הנקודה הכחולה")
+                        Text("${(wk.weekStart..minOf(today, wk.weekStart + 6)).count { d -> d in wk.documented && com.elizaidoff.kal.logic.BlueDot.inZone(wk.usedByDay[d] ?: 0, wk.dailyByDay[d] ?: wk.daily) }}/7 ימים", color = Teal, fontWeight = FontWeight.Bold)
+                    }
                     Gap(10)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         for (d in wk.weekStart..wk.weekStart + 6) {
                             val doc = d in wk.documented && d <= today
                             val used = wk.usedByDay[d] ?: 0
-                            val inBudget = doc && used <= wk.daily
+                            val inBudget = doc && com.elizaidoff.kal.logic.BlueDot.inZone(used, wk.dailyByDay[d] ?: wk.daily)
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Sub(Days.shortName(d))
                                 Box(
@@ -87,7 +122,7 @@ fun ProgressScreen(repo: Repo, nav: Nav) {
                     }
                     Gap(8)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Dot(true, true); Sub(" בתקציב   "); Dot(true, false); Sub(" מחוץ לתקציב   "); Dot(false, false); Sub(" לא תועד")
+                        Dot(true, true); Sub(" 8 מתחת עד 10 מעל התקציב   "); Dot(true, false); Sub(" מחוץ לטווח")
                     }
                 }
             }
@@ -137,9 +172,19 @@ fun ProgressScreen(repo: Repo, nav: Nav) {
 }
 
 @Composable
+private fun WhsPart(label: String, v: Int?) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Ring(v ?: 0, 100, 54.dp, 5.dp, color = Teal, track = Color(0xFFE2E8F0)) {
+            Text(if (v == null) "+" else "$v%", fontWeight = FontWeight.ExtraBold, color = Ink, fontSize = 12.sp)
+        }
+        Gap(4); Text(label, fontSize = 12.sp, color = Soft)
+    }
+}
+
+@Composable
 private fun WeekTile(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, v: String, modifier: Modifier) {
     Column(modifier.padding(4.dp).clip(RoundedCornerShape(16.dp)).background(Sky).padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Ic(icon, Teal, 22); Text(v, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Navy); Text(label, fontSize = 11.sp, color = Soft)
+        Ic(icon, Teal, 22); Text(v, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, color = Ink); Text(label, fontSize = 11.sp, color = Soft)
     }
 }
 

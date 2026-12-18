@@ -47,10 +47,32 @@ data class AiActivity(val type: String, val intensity: Int, val minutes: Int, va
 
 data class LabelResult(val per100: AiNutr, val sizes: List<Pair<String, Double>>, val icon: String)
 
-/** One component of a described meal. zeroCat says which ZeroPoint group it belongs to (or NONE). */
-data class AiItem(val name: String, val amount: String, val grams: Double, val nutr: AiNutr, val zeroCat: String, val icon: String) {
+/** Which plans count a food of this ZeroPoint group as 0 (W = WW today). */
+fun zeroLetters(name: String, zeroCat: String): String = if (!com.elizaidoff.kal.logic.ZeroGuard.allowed(name)) "" else when (zeroCat) {
+    "FRUIT_VEG" -> "GBPW"
+    "EGG", "POULTRY_BREAST", "FISH", "LEGUMES", "CORN_PEAS", "YOGURT0", "TOFU" -> "BPW"
+    "POTATO", "OATS" -> "PW"
+    "WHOLE_GRAIN" -> "P"
+    "POULTRY_DARK", "LEAN_MEAT", "AVOCADO", "POPCORN" -> "W"
+    else -> ""
+}
+
+/** An ingredient of a dish: its share of the dish weight (%), values per 100 g, and whether it is in the dish by default. */
+data class AiIngredient(
+    val name: String, val share: Double, val per100: AiNutr, val zeroCat: String,
+    val optional: Boolean, val checked: Boolean
+) { val zeroColors: String get() = zeroLetters(name, zeroCat) }
+
+/**
+ * One thing that was eaten. kind PRODUCT = counted whole by its own values (snacks, packaged, bakery, chain restaurants);
+ * DISH = a cooked dish counted by its ingredients (ZeroPoint ones stay 0). nutr = values of the whole portion as one food.
+ */
+data class AiItem(
+    val name: String, val amount: String, val grams: Double, val nutr: AiNutr, val zeroCat: String, val icon: String,
+    val kind: String = "PRODUCT", val ingredients: List<AiIngredient> = emptyList()
+) {
     /** Which plan colors count this item as ZeroPoint. */
-    val zeroColors: String get() = if (!com.elizaidoff.kal.logic.ZeroGuard.allowed(name)) "" else when (zeroCat) {
+    val zeroColors: String get() = if (kind == "DISH") "" else if (!com.elizaidoff.kal.logic.ZeroGuard.allowed(name)) "" else when (zeroCat) {
         "FRUIT_VEG" -> "GBPW"
         "EGG", "POULTRY_BREAST", "FISH", "LEGUMES", "CORN_PEAS", "YOGURT0", "TOFU" -> "BPW"
         "POTATO", "OATS" -> "PW"
@@ -110,9 +132,13 @@ addedSugar = סוכר מוסף ל-100 גרם. אם לא רשום בתווית, �
 אם הוא מתאר פעילות גופנית (הליכה, ריצה, חדר כושר וכו'), רשום אותה ב-activities: type אחד מ: $acts; intensity 0=קלה 1=בינונית 2=גבוהה (לפי התיאור, ברירת מחדל 1; "מהר"/"מאומץ" = 2); minutes מספר; label תיאור קצר בעברית. אם אין פעילות, activities ריק. אם יש רק פעילות ואין אוכל, items ריק.
 אתה גם המאמן שלו, בסגנון מאמני WW: אם הוא שואל שאלה או מבקש עצה (מה לאכול עם הנקודות שנשארו, למה לא ירד, איך להתמודד עם אירוע, מוטיבציה), ענה ב-reply: תשובה קצרה, חמה, מעשית ובגובה העיניים, לפי מצב המשתמש. נקודות לפי WW Points; מזונות 0 לפי רשימת WW של 2025. אם אין שאלה, reply = null.
 אם זה מתכון (רשימת מצרכים או הוראות הכנה למאכל שלם שמתחלק למנות, טקסט או תמונה של מתכון, או תוכן של דף מתכון), קבע "recipe": {"servings": מספר המנות כפי שכתוב במתכון, או null אם לא כתוב}, ו-items הם כל המצרכים בכמות של המתכון כולו (כל מצרך בנפרד, כולל שמן וסוכר). אחרת recipe = null.
-אם הוא מתאר מה הוא אכל:
-פרק את מה שתואר לרכיבים נפרדים (למשל "טוסט עם ירקות" = לחם טוסט, גבינה צהובה, עגבנייה, מלפפון). מאכל שהוא יחידה אחת מוכנה (צ'ולנט, קוגל, פיצה, חטיף) הוא רכיב אחד.
-לכל רכיב תן ערכים תזונתיים לפי הכמות שתוארה. אם הכמות לא צוינה, הנח מנה טיפוסית ורשום אותה.
+אם הוא מתאר מה הוא אכל, כל דבר נפרד שאכל הוא פריט ב-items (למשל "חמין וסלט ושתיתי קולה" = 3 פריטים). לכל פריט קבע kind לפי הכלל של WW:
+PRODUCT = נספר כמאכל אחד לפי הערכים שלו: מוצר ארוז או עם תווית/ברקוד; חטיף, ממתק, מאפה, לחם, עוגה, עוגייה, דגני בוקר, קרקר; מאכל שהרכיב שלו הפך למשהו אחר (תירס שהפך לדוריטוס או צ'יפס תירס, תפוח אדמה שהפך לצ'יפס קפוא/של מסעדה או לבמבה, פרי שהפך לפרי יבש, ריבה או מיץ, גרגרי חומוס שהפכו לממרח חומוס); מנה של רשת שמפרסמת ערכים (מקדונלד'ס וכו'); מזון בודד פשוט (תפוח, ביצה, פרוסת לחם). גם אם המשתמש מתאר מוצר ברכיבים שלו (למשל "משולשי תירס אפויים עם תבלינים"), זה עדיין מוצר.
+DISH = מנה מבושלת או מורכבת שרואים בה את הרכיבים כפי שהיו לפני הבישול, ביתית או קנויה או ממסעדה שכונתית: חמין/טשולנט, תבשילים, מרקים, סלטים, שקשוקה, מוקפץ, פאד תאי, אורז או פסטה עם תוספות, קציצות, בשר או עוף עם תוספות, צ'יפס ביתי מתפוחי אדמה טריים.
+לכל פריט: grams = משקל המנה שנאכלה (הערכה סבירה למנה טיפוסית אם לא נאמר), amount = תיאור הכמות, וערכים תזונתיים (kcal וכו') של המנה כולה כמאכל אחד.
+ל-DISH הוסף גם ingredients: כל הרכיבים האפשריים של המנה, כל אחד עם share = אחוז ממשקל המנה (הרכיבים הרגילים מסתכמים בערך ל-100), ערכים ל-100 גרם (kcal, protein, carbs, sugar, fat, satFat, fiber, addedSugar, alcohol) ו-zeroCat, optional = true לרכיב שלפעמים יש ולפעמים אין (קישקע, גריסים, ביצה חמה, בשר שומני מול רזה, טחינה, רוטב), checked = האם להניח שהוא במנה (רכיבים רגילים true; רכיבים אופציונליים לפי מה שנפוץ, ומה שהמשתמש אמר שאין = false, מה שאמר שיש = true).
+שמן ושומן הם רכיב נפרד ב-DISH, בכמות האמיתית לפי שיטת ההכנה: טיגון עמוק סופג הרבה (בערך 10-15% ממשקל המטוגן), טיגון במחבת בערך 5%, צלייה או אפייה עם שמן בערך 3%, בישול בסיר לפי מה שנכנס (חמין: שומן הבשר והשמן). במנה קנויה או ממסעדה הנח שמן נדיב יותר מבבית (בערך פי 1.5). אל תניח בשר רזה אלא אם המשתמש אמר; בשר בחמין או בתבשיל רגיל הוא בשר שומני (בקר עם שומן), ואם אמר "בלי שומן" או "רזה" – בשר רזה.
+שייקים, מיצים ומשקאות: פרי או ירק טחון/סחוט אינו ZeroPoint אף פעם (zeroCat NONE). הסוכר מפרי ומחלב נרשם ב-sugar ולא ב-addedSugar; רק סוכר, דבש, סירופ, ממתיק עם קלוריות ותרכיז נרשמים ב-addedSugar.
 carbs = פחמימות בלי סיבים תזונתיים (כמו בתווית ישראלית). alcohol = גרם אלכוהול (יין, בירה, משקה חריף; אחרת 0).
 כשאתה לא בטוח: בקלוריות, שומן רווי וסוכר מוסף קח את אמצע ההערכה שלך. בסיבים ובחלבון קח את הצד הגבוה של הערכה זהירה והגיונית (לא מוגזם).
 addedSugar = סוכר מוסף בלבד: סוכר מפרי, ממיץ טבעי סחוט או לקטוז מחלב אינו מוסף; סוכר, סירופ, דבש, סילאן, ריבה ומשקה ממותק הם מוספים.
@@ -133,12 +159,16 @@ LEAN_MEAT = בקר, עגל או כבש רזה (נתח רזה או טחון 90% �
 AVOCADO = אבוקדו טרי
 POPCORN = פופקורן מותפח באוויר בלי שמן, חמאה או סוכר
 NONE = כל השאר: כל מה שמטוגן, ברוטב, עם שמן, מעובד או מאכל מורכב. מיץ (גם טבעי וסחוט), קטשופ, רטבים, ממרחים, פירות יבשים, ריבה, משקאות ושייקים הם תמיד NONE, גם אם הם עשויים מפירות או ירקות.
+ברכיב של DISH, zeroCat מתאר את הרכיב עצמו לפני ההוספות (תפוח אדמה בחמין = POTATO, שעועית = LEGUMES), כי השמן נספר כרכיב נפרד.
+question: שאל שאלה אחת קצרה רק אם פרט שלא ידוע ישנה את התוצאה ב-2 נקודות או יותר ואי אפשר לכסות אותו ברשימת הרכיבים לסימון (למשל לא ברור בכלל מה המאכל או מה גודל המנה). אחרת question = null והנח את המצב הנפוץ.
 החזר JSON:
 {"name": "שם קצר לכל הארוחה, למשל טוסט עם ירקות",
  "icon": "אימוג'י אחד",
  "items": [{"name": "שם הרכיב", "icon": "אימוג'י", "amount": "כמות, למשל 2 פרוסות", "grams": מספר,
             "kcal": מספר, "protein": מספר, "carbs": מספר, "sugar": מספר, "fat": מספר, "satFat": מספר,
-            "fiber": מספר, "addedSugar": מספר, "alcohol": מספר, "zeroCat": "..."}],
+            "fiber": מספר, "addedSugar": מספר, "alcohol": מספר, "zeroCat": "...", "kind": "PRODUCT" או "DISH",
+            "ingredients": [{"name": "...", "share": מספר, "optional": true/false, "checked": true/false, "zeroCat": "...",
+                             "kcal": ל-100 גרם, "protein": ..., "carbs": ..., "sugar": ..., "fat": ..., "satFat": ..., "fiber": ..., "addedSugar": ..., "alcohol": ...}]}],
  "activities": [{"type": "WALK", "intensity": 1, "minutes": 40, "label": "הליכה"}],
  "recipe": null או {"servings": מספר או null},
  "reply": null או "תשובת המאמן",
@@ -151,8 +181,16 @@ NONE = כל השאר: כל מה שמטוגן, ברוטב, עם שמן, מעוב�
         val items = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val nm = o.optString("name", "")
+            val ia = o.optJSONArray("ingredients") ?: JSONArray()
+            val ings = (0 until ia.length()).mapNotNull { k ->
+                val g = ia.optJSONObject(k) ?: return@mapNotNull null
+                val gn = g.optString("name", "")
+                if (gn.isBlank()) null else AiIngredient(gn, g.optDouble("share", 0.0).let { if (it.isNaN()) 0.0 else it }, parseNutr(g, gn),
+                    g.optString("zeroCat", "NONE"), g.optBoolean("optional", false), g.optBoolean("checked", true))
+            }
+            val kind = if (o.optString("kind", "PRODUCT") == "DISH" && ings.isNotEmpty()) "DISH" else "PRODUCT"
             if (nm.isBlank()) null else AiItem(nm, o.optString("amount", ""), o.optDouble("grams", 0.0).let { if (it.isNaN()) 0.0 else it },
-                parseNutr(o, nm), o.optString("zeroCat", "NONE"), o.optString("icon", "🍽️"))
+                parseNutr(o, nm), o.optString("zeroCat", "NONE"), o.optString("icon", "🍽️"), kind, ings)
         }
         val tot = items.fold(AiNutr(j.optString("name", text), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)) { acc, it ->
             acc.copy(kcal = acc.kcal + it.nutr.kcal, protein = acc.protein + it.nutr.protein, carbs = acc.carbs + it.nutr.carbs,

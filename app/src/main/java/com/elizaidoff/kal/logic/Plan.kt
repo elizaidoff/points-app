@@ -19,6 +19,11 @@ object Plan {
         e.apply()
     }
 
+    /** WW modes: LOSE (Points), MAINTAIN (+6 a day), ALLIN (focused: no weeklies). */
+    fun wwMode(ctx: Context) = sp(ctx).getString("wwMode", "LOSE") ?: "LOSE"
+    fun setWwMode(ctx: Context, m: String) = sp(ctx).edit().putString("wwMode", m).apply()
+    fun modeName(m: String) = when (m) { "MAINTAIN" -> "שמירה"; "ALLIN" -> "All-In"; else -> "ירידה" }
+
     fun pounds(ctx: Context) = sp(ctx).getBoolean("pounds", false)
     fun setPounds(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("pounds", v).apply()
 

@@ -34,7 +34,8 @@ class Repo(private val ctx: Context) {
 
     /** Daily points for a day: WW today by metabolism, the old WW table for green/blue/purple, body + pace for תכלת. */
     fun dailyFor(p: Profile, day: Long, kg: Double, color: String): Int = when (color) {
-        "W" -> Points.wwDaily(p.male, age(p), p.heightCm, kg, p.goalWeightKg)
+        "W" -> Points.wwDaily(p.male, age(p), p.heightCm, kg, p.goalWeightKg) +
+            if (Plan.wwMode(ctx) == "MAINTAIN" && kg > p.goalWeightKg) 6 else 0
         "T" -> Plan.tcheletDaily(p.male, age(p), p.heightCm, kg, Plan.paceKg(ctx, day, kg, p.goalWeightKg))
         else -> Points.budget(p.male, age(p), p.heightCm, kg, color).daily
     }
@@ -112,7 +113,8 @@ class Repo(private val ctx: Context) {
                 val zero = f.zero.contains(c) && choices.all { it.kcal <= 0.0 }
                 e.copy(kcal = n.kcal, protein = n.protein, sugar = n.sugar, satFat = n.satFat, fiber = n.fiber, addedSugar = n.added,
                     carbs = n.carbs, fat = n.fat, alcohol = n.alcohol, zero = zero, raw = if (zero) 0.0 else Points.raw(n))
-            } else e.copy(raw = if (e.zero) 0.0 else Points.raw(nutrOf(e)))
+            } else if (e.choicesLabel == "QUICK") e
+            else e.copy(raw = if (e.zero) 0.0 else Points.raw(nutrOf(e)))
             if (upd != e) dao.updateLog(upd)
             touched += e.day to e.meal
         }
@@ -139,7 +141,8 @@ class Repo(private val ctx: Context) {
         val kg = weightOn(p, day)
         val color = colorOn(p, day)
         val daily = dailyFor(p, day, kg, color)
-        val weekly = Points.weeklyFor(colorOn(p, ws))
+        val wc = colorOn(p, ws)
+        val weekly = if (wc == "W" && Plan.wwMode(ctx) == "ALLIN") 0 else Points.weeklyFor(wc)
         if (dao.weekRule(ws) == null) dao.saveWeekRule(WeekRule(ws, daily, weekly, color, kg))
         return WeekRule(ws, daily, weekly, color, kg)
     }
@@ -233,6 +236,9 @@ class Repo(private val ctx: Context) {
 
     /** Re-log an existing entry (yesterday / saved meal) into another day/meal, keeping its snapshot. */
     suspend fun relog(e: LogEntry, day: Long, meal: Int) {
+        if (e.choicesLabel == "QUICK") {
+            dao.insertLog(e.copy(id = 0, day = day, meal = meal, createdAt = System.currentTimeMillis())); changed(); return
+        }
         val r = rule(day)
         val food = e.foodId?.let { dao.food(it) }
         var src = e
@@ -288,6 +294,28 @@ class Repo(private val ctx: Context) {
             )
         )
         changed()
+    }
+
+    /** WW Quick Add: a number of points without a food. */
+    suspend fun quickPoints(day: Long, meal: Int, pts: Int, name: String) {
+        dao.insertLog(
+            LogEntry(
+                day = day, meal = meal, foodId = null, name = name.ifBlank { "הוספה מהירה" }, amountLabel = "הוספה מהירה", grams = 0.0,
+                choicesLabel = "QUICK", kcal = 0.0, protein = 0.0, sugar = 0.0, satFat = 0.0, points = pts, zero = pts == 0, approx = false,
+                raw = pts.toDouble()
+            )
+        )
+        changed()
+    }
+
+    /** Foods already eaten before whose usual amount fits the points left, most eaten (for this meal) first. */
+    suspend fun suggest(meal: Int, left: Int): List<LogEntry> {
+        if (left <= 0) return emptyList()
+        val recent = dao.recentLogs(400).filter { it.foodId != null && it.choicesLabel != "QUICK" }
+        val byFood = recent.groupBy { it.foodId!! }
+        return byFood.values.map { es -> es.first() to (es.size + 2 * es.count { it.meal == meal }) }
+            .filter { (e, _) -> e.points in 1..left }
+            .sortedByDescending { it.second }.map { it.first }.take(6)
     }
 
     suspend fun deleteLog(e: LogEntry) { dao.deleteLog(e); normalize(e.day, e.meal, e.foodId); changed() }

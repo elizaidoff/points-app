@@ -89,6 +89,9 @@ interface KalDao {
     @Query("SELECT * FROM LogEntry WHERE day = :day ORDER BY meal, createdAt")
     suspend fun logs(day: Long): List<LogEntry>
 
+    @Query("SELECT * FROM LogEntry WHERE id = :id")
+    suspend fun logById(id: Long): LogEntry?
+
     @Query("SELECT * FROM LogEntry WHERE day BETWEEN :from AND :to ORDER BY day, meal, createdAt")
     suspend fun logsRange(from: Long, to: Long): List<LogEntry>
 

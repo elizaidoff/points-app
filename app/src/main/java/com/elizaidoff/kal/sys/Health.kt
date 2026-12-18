@@ -24,7 +24,8 @@ object Health {
     val PERMISSIONS = setOf(
         HealthPermission.getReadPermission(StepsRecord::class),
         HealthPermission.getReadPermission(ExerciseSessionRecord::class),
-        HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class)
+        HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
+        HealthPermission.getReadPermission(androidx.health.connect.client.records.SleepSessionRecord::class)
     )
 
     fun available(ctx: Context) = HealthConnectClient.getSdkStatus(ctx) == HealthConnectClient.SDK_AVAILABLE
@@ -74,6 +75,14 @@ object Health {
             if (!end.isAfter(start)) continue
             val steps = hc.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), TimeRangeFilter.between(start, end)))[StepsRecord.COUNT_TOTAL] ?: 0L
             repo.syncSteps(d, steps.toInt())
+            // sleep: nights that ended on this day
+            try {
+                val sl = hc.readRecords(ReadRecordsRequest(androidx.health.connect.client.records.SleepSessionRecord::class,
+                    TimeRangeFilter.between(start.minusSeconds(12 * 3600), end))).records
+                    .filter { !it.endTime.isBefore(start) && it.endTime.isBefore(end) }
+                val min = sl.sumOf { java.time.Duration.between(it.startTime, it.endTime).toMinutes() }.toInt()
+                if (min > 0) com.elizaidoff.kal.logic.Sleep.sync(ctx, d, min)
+            } catch (_: Exception) {}
             val sessions = hc.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class, TimeRangeFilter.between(start, end))).records
             for (s in sessions) {
                 val range = TimeRangeFilter.between(s.startTime, s.endTime)

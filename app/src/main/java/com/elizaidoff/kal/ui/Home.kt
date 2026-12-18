@@ -31,6 +31,9 @@ import com.elizaidoff.kal.data.LogEntry
 import com.elizaidoff.kal.data.Profile
 import com.elizaidoff.kal.data.Weight
 import com.elizaidoff.kal.logic.Days
+import com.elizaidoff.kal.logic.BlueDot
+import com.elizaidoff.kal.logic.Targets
+import com.elizaidoff.kal.logic.Water
 import com.elizaidoff.kal.logic.Points
 import com.elizaidoff.kal.logic.Repo
 import com.elizaidoff.kal.logic.WeekCalc
@@ -47,14 +50,8 @@ fun dateTitle(d: Long): String {
     return when (d - Days.today()) { 0L -> "היום, $base"; -1L -> "אתמול, $base"; 1L -> "מחר, $base"; else -> "יום ${Days.dayName(Days.dow(d))}, $base" }
 }
 
-/** Glasses of water per day (kept on the phone only). */
-object Water {
-    private fun sp(ctx: Context) = ctx.getSharedPreferences("water", Context.MODE_PRIVATE)
-    fun get(ctx: Context, d: Long) = sp(ctx).getInt("d$d", 0)
-    fun set(ctx: Context, d: Long, v: Int) = sp(ctx).edit().putInt("d$d", maxOf(0, v)).apply()
-}
 
-// =============================== MY DAY ===============================
+// =============================== MY DAY (WW 2026 look) ===============================
 @Composable
 fun HomeScreen(repo: Repo, nav: Nav) {
     val t = tick()
@@ -62,126 +59,89 @@ fun HomeScreen(repo: Repo, nav: Nav) {
     var profile by remember { mutableStateOf<Profile?>(null) }
     var week by remember { mutableStateOf<WeekCalc?>(null) }
     var streak by remember { mutableIntStateOf(0) }
-    var showWeek by remember { mutableStateOf(false) }
-    val scroll = rememberScrollState()
-    var headerPx by remember { mutableIntStateOf(1) }
     LaunchedEffect(t, nav.day) { profile = repo.profile(); week = repo.week(nav.day); streak = repo.streak() }
     val p = profile ?: return
     val w = week ?: return
     val lastAllowed = Days.weekStart(today, p.weekStartDay) + 6
 
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-            // ---------- compact navy header (scrolls away with the content)
-            Column(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
-                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Navy, HeaderDeep)))
-                    .padding(bottom = 16.dp)
-                    .onSizeChanged { headerPx = it.height }
-            ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.clip(CircleShape).clickable { nav.go(Scr.Settings) }) { Avatar(p, 34) }
-                    Row(
-                        Modifier.weight(1f).clickable { showWeek = !showWeek }.padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(dateTitle(nav.day), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Icon(if (showWeek) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, "בחירת יום", tint = Color.White)
-                    }
-                    Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) { Ic(Icons.Outlined.LocalFireDepartment, Color.White, 18); Text(streak.toString(), color = Color.White, fontSize = 15.sp) }
-                }
-                if (showWeek) WeekStrip(w, nav.day, today, lastAllowed) { nav.day = it; showWeek = false }
-                Gap(4)
-                Segmented(listOf("אוכל", "משקל", "פעילות"), nav.tab) { nav.tab = it }
-                if (nav.tab == 0) {
-                    Gap(10)
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        BigStat(w.bankLeft.toString(), "שבועיים", Modifier.weight(1f))
-                        Ring(w.todayLeft, w.daily, 116.dp, 9.dp, color = Color.White, track = Color(0x33FFFFFF)) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(w.todayLeft.toString(), fontSize = 40.sp, fontWeight = FontWeight.Black, color = Color.White)
-                                Text("נשארו", color = Color.White, fontSize = 12.sp)
-                            }
-                        }
-                        BigStat(w.todayUsed.toString(), "נוצלו", Modifier.weight(1f))
-                    }
-                    Gap(8)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Ic(Icons.Outlined.LocalFireDepartment, Color.White, 16); HGap(4)
-                        Text(if (streak > 0) "רצף של $streak ימים" else "תעד ארוחה כדי להתחיל רצף", color = Color(0xE6FFFFFF), fontSize = 13.sp)
-                    }
-                }
-            }
-            when (nav.tab) {
-                0 -> FoodTab(repo, nav, w)
-                1 -> WeightTab(repo, p)
-                else -> ActivityTab(repo, nav, w)
-            }
-        }
-        // thin bar that stays on top once the header has scrolled away
-        if (nav.tab == 0 && scroll.value > headerPx - 40) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState())) {
+        // top bar: profile, title, streak, settings
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.clip(CircleShape).clickable { nav.go(Scr.Settings) }) { Avatar(p, 34) }
+            Text(dateTitle(nav.day), Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
             Row(
-                Modifier.fillMaxWidth().background(HeaderDeep).padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.clip(RoundedCornerShape(50)).background(Color.White).border(1.dp, Line, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(dateTitle(nav.day), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("נשארו ${w.todayLeft} · שבועיים ${w.bankLeft}", color = Color.White)
-            }
+            ) { Ic(Icons.Outlined.LocalFireDepartment, Teal, 16); HGap(2); Text(streak.toString(), color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+            HGap(6)
+            Box(
+                Modifier.size(34.dp).clip(CircleShape).background(Color.White).border(1.dp, Line, CircleShape).clickable { nav.go(Scr.Settings) },
+                contentAlignment = Alignment.Center
+            ) { Ic(Icons.Outlined.Settings, Ink, 18) }
         }
-    }
-}
-
-@Composable
-private fun BigStat(v: String, label: String, modifier: Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(v, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Text(label, color = Color(0xCCFFFFFF), fontSize = 13.sp)
+        WeekStrip(w, nav.day, today, lastAllowed) { nav.day = it }
+        Gap(8)
+        Segmented(listOf("אוכל", "משקל", "פעילות"), nav.tab) { nav.tab = it }
+        Gap(6)
+        when (nav.tab) {
+            0 -> FoodTab(repo, nav, w, p, streak)
+            1 -> WeightTab(repo, p)
+            else -> ActivityTab(repo, nav, w)
+        }
+        Gap(24)
     }
 }
 
 @Composable
 fun Segmented(items: List<String>, sel: Int, onSel: (Int) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 40.dp).clip(RoundedCornerShape(50)).background(Color(0x33FFFFFF)).padding(3.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(50)).background(Color(0xFFE5ECFB)).padding(3.dp)
     ) {
         items.forEachIndexed { i, s ->
             Box(
                 Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (i == sel) Color.White else Color.Transparent)
                     .clickable { onSel(i) }.padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center
-            ) { Text(s, color = if (i == sel) Navy else Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
+            ) { Text(s, color = if (i == sel) Ink else Soft, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
         }
     }
 }
 
+/** Always visible: the days of the week, the chosen one framed in blue, a blue dot under days in the healthy eating zone. */
 @Composable
 private fun WeekStrip(w: WeekCalc, sel: Long, today: Long, lastAllowed: Long, onSel: (Long) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { onSel(sel - 7) }, Modifier.size(32.dp)) { Icon(Icons.Filled.ChevronRight, "שבוע קודם", tint = Color(0xAAFFFFFF)) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(18.dp)).background(Color.White)
+            .border(1.dp, Line, RoundedCornerShape(18.dp)).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(26.dp).clickable { onSel(sel - 7) }, contentAlignment = Alignment.Center) { Icon(Icons.Filled.ChevronRight, "שבוע קודם", tint = Soft) }
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
             for (d in w.weekStart..w.weekStart + 6) {
                 val enabled = d <= lastAllowed
                 val isSel = d == sel
+                val dot = d in w.documented && d <= today && BlueDot.inZone(w.usedByDay[d] ?: 0, w.dailyByDay[d] ?: w.daily)
                 Column(
                     Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled) { onSel(d) }.padding(horizontal = 2.dp, vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(Days.shortName(d), color = Color(if (enabled) 0xCCFFFFFFL else 0x55FFFFFFL), fontSize = 12.sp)
                     Box(
-                        Modifier.size(34.dp).clip(CircleShape)
-                            .background(if (isSel) Color.White else Color.Transparent)
-                            .border(if (d == today && !isSel) 1.5.dp else 0.dp, Color.White, CircleShape),
+                        Modifier.size(width = 38.dp, height = 46.dp).clip(RoundedCornerShape(12.dp))
+                            .border(if (isSel) 2.dp else 0.dp, if (isSel) Teal else Color.Transparent, RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(Days.date(d).dayOfMonth.toString(), color = if (isSel) Navy else Color(if (enabled) 0xFFFFFFFFL else 0x55FFFFFFL), fontWeight = FontWeight.Bold)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(Days.date(d).dayOfMonth.toString(), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
+                                color = when { !enabled -> Color(0xFFB7C0D8); isSel || d == today -> Teal; else -> Ink })
+                            Text(Days.shortName(d), fontSize = 11.sp, color = if (enabled) Soft else Color(0xFFB7C0D8))
+                        }
                     }
-                    Box(Modifier.padding(top = 3.dp).size(5.dp).clip(CircleShape).background(if (d in w.documented) Color.White else Color.Transparent))
+                    Box(Modifier.padding(top = 3.dp).size(5.dp).clip(CircleShape).background(if (dot) Teal else Color.Transparent))
                 }
             }
         }
-        IconButton(onClick = { onSel(minOf(lastAllowed, sel + 7)) }, Modifier.size(32.dp), enabled = sel + 1 <= lastAllowed) {
-            Icon(Icons.Filled.ChevronLeft, "שבוע הבא", tint = Color(0xAAFFFFFF))
+        Box(Modifier.size(26.dp).clickable(enabled = sel + 1 <= lastAllowed) { onSel(minOf(lastAllowed, sel + 7)) }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.ChevronLeft, "שבוע הבא", tint = Soft)
         }
     }
 }
@@ -194,8 +154,9 @@ private fun mealIcon(m: Int) = when (m) {
 }
 
 // ---------------- FOOD TAB
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
+private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc, p: Profile, streak: Int) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val t = tick()
@@ -207,123 +168,263 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
     var yesterdayHas by remember { mutableStateOf(false) }
     var water by remember { mutableIntStateOf(0) }
     var saveMealFor by remember { mutableStateOf<Int?>(null) }
-    var openMeals by remember(day) { mutableStateOf(setOf<Int>()) }
+    var sheetMeal by remember { mutableStateOf<Int?>(null) }
+    var kg by remember { mutableStateOf(p.startWeightKg) }
+    var suggestions by remember { mutableStateOf<List<LogEntry>>(emptyList()) }
+    var watchOk by remember { mutableStateOf(true) }
+    var weighedToday by remember { mutableStateOf(true) }
+    var shabbatEmpty by remember { mutableStateOf(false) }
+    var quick by remember { mutableStateOf(false) }
     LaunchedEffect(t, day) {
         logs = repo.dao.logs(day); dstate = repo.day(day); missed = repo.missedDay()
         yesterdayHas = repo.dao.logs(day - 1).isNotEmpty(); water = Water.get(ctx, day)
+        kg = repo.weightOn(p, day)
+        suggestions = repo.suggest(Repo.mealForNow(), w.todayLeft)
+        watchOk = com.elizaidoff.kal.sys.Health.granted(ctx)
+        weighedToday = repo.dao.weights().any { it.day == Days.today() }
+        shabbatEmpty = Days.dow(Days.today()) == 7 && repo.dao.logs(Days.today() - 1).isEmpty()
     }
     Column(Modifier.fillMaxWidth()) {
-        Column {
-            // search bar like WW: tap to search, barcode, photo
+        val md = missed
+        if (md != null && askMissed && day == Days.today()) SectionCard {
+            Text("${Days.label(md)} לא תועד. בערך, ביחס לתקציב:", fontWeight = FontWeight.SemiBold, color = Ink)
+            Row {
+                Chip("פחות", false) { scope.launch { repo.setEstimate(md, "LESS") } }
+                Chip("קרוב", false) { scope.launch { repo.setEstimate(md, "NEAR") } }
+                Chip("יותר", false) { scope.launch { repo.setEstimate(md, "MORE") } }
+            }
+            Row {
+                TextButton(onClick = { nav.day = md }) { Text("אתעד בעצמי") }
+                TextButton(onClick = { askMissed = false }) { Text("לא עכשיו") }
+            }
+        }
+        // ---- new for you
+        val chips = buildList {
+            if (shabbatEmpty) add(Triple(Icons.Outlined.Celebration, "לתעד את השבת") { nav.go(Scr.Chat(Days.today() - 1, 2, shabbat = true)) })
+            if (!weighedToday && Days.dow(Days.today()) == p.weighDay) add(Triple(Icons.Outlined.MonitorWeight, "שקילה שבועית") { nav.tab = 1 })
+            if (!watchOk) add(Triple(Icons.Outlined.Watch, "לחבר את השעון") { nav.tab = 2 })
+            add(Triple(Icons.Outlined.PhotoCamera, "לצלם צלחת") { nav.go(Scr.Chat(day, Repo.mealForNow())) })
+            add(Triple(Icons.Outlined.Bolt, "הוספה מהירה") { quick = true })
+            add(Triple(Icons.Outlined.ChatBubbleOutline, "לשאול את המאמן") { nav.go(Scr.Chat(day, Repo.mealForNow())) })
+        }
+        Text("חדש בשבילך", Modifier.padding(20.dp, 10.dp, 20.dp, 6.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Soft)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            for ((ic, label, go) in chips) Column(
+                Modifier.padding(horizontal = 4.dp).width(96.dp).clip(RoundedCornerShape(14.dp)).background(Color.White)
+                    .border(1.dp, Line, RoundedCornerShape(14.dp)).clickable { go() }.padding(vertical = 10.dp, horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(Modifier.size(30.dp).clip(CircleShape).background(Sky), contentAlignment = Alignment.Center) { Ic(ic, Teal, 17) }
+                Gap(4)
+                Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Ink, textAlign = TextAlign.Center, lineHeight = 13.sp)
+            }
+        }
+        Gap(10)
+        // ---- the royal blue card: weeklies, points left, used, streak, meal circles
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(24.dp))
+                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF1F47F5), HeaderDeep)))
+                .padding(16.dp)
+        ) {
+            Row(Modifier.fillMaxWidth().clickable { nav.root(Scr.Progress) }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Text(if (p.name.isNotBlank()) "כל הכבוד, ${p.name.split(" ").first()}" else "כל הכבוד", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Icon(Icons.Filled.ChevronLeft, null, tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            Gap(10)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                BigStat(w.bankLeft.toString(), "שבועיות", Modifier.weight(1f))
+                Ring(w.todayLeft, w.daily, 112.dp, 9.dp, color = Color.White, track = Color(0x38FFFFFF)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(w.todayLeft.toString(), fontSize = 36.sp, fontWeight = FontWeight.Black, color = Color.White)
+                        Text("נשארו", color = Color(0xE6FFFFFF), fontSize = 12.sp)
+                    }
+                }
+                BigStat(w.todayUsed.toString(), "נוצלו", Modifier.weight(1f))
+            }
+            Gap(10)
             Row(
-                Modifier.fillMaxWidth().padding(16.dp, 14.dp, 16.dp, 6.dp).clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surface).border(1.dp, Color(0x22000000), RoundedCornerShape(50))
-                    .clickable { nav.go(Scr.Add(day, Repo.mealForNow())) }.padding(horizontal = 14.dp, vertical = 4.dp),
+                Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(50)).background(Color(0x29FFFFFF)).padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Filled.Search, null, tint = Soft); HGap()
-                Text("חיפוש ותיעוד מזון", Modifier.weight(1f), color = Soft)
-                IconButton(onClick = { nav.go(Scr.Add(day, Repo.mealForNow(), "SCAN")) }) { Icon(Icons.Filled.QrCodeScanner, "ברקוד", tint = Navy) }
-                IconButton(onClick = { nav.go(Scr.Chat(day, Repo.mealForNow())) }) { Icon(Icons.Filled.PhotoCamera, "צילום צלחת", tint = Navy) }
+                Ic(Icons.Outlined.LocalFireDepartment, Color.White, 14); HGap(4)
+                Text(if (streak > 0) "רצף תיעוד של $streak ימים" else "תעד ארוחה כדי להתחיל רצף", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
-        }
-        val md = missed
-        if (md != null && askMissed && day == Days.today()) Column {
-            SectionCard {
-                Text("${Days.label(md)} לא תועד. בערך, ביחס לתקציב:", fontWeight = FontWeight.SemiBold)
-                Row {
-                    Chip("פחות", false) { scope.launch { repo.setEstimate(md, "LESS") } }
-                    Chip("קרוב", false) { scope.launch { repo.setEstimate(md, "NEAR") } }
-                    Chip("יותר", false) { scope.launch { repo.setEstimate(md, "MORE") } }
+            Gap(12)
+            HorizontalDivider(color = Color(0x29FFFFFF))
+            Gap(10)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                for (m in 0..3) {
+                    val ml = logs.filter { it.meal == m }
+                    MealCircle(if (ml.isEmpty()) null else ml.sumOf { it.points }.toString(), Repo.mealName(m)) {
+                        if (ml.isEmpty()) nav.go(Scr.Add(day, m)) else sheetMeal = m
+                    }
                 }
-                Row {
-                    TextButton(onClick = { nav.day = md }) { Text("אתעד בעצמי") }
-                    TextButton(onClick = { askMissed = false }) { Text("לא עכשיו") }
+                MealCircle(if (water > 0) water.toString() else null, "מים",
+                    onLong = { water = maxOf(0, water - 1); Water.set(ctx, day, water); repo.changed() }) {
+                    water += 1; Water.set(ctx, day, water); repo.changed()
                 }
             }
         }
-        if (dstate.estimate != null && logs.isEmpty()) Column {
-            SectionCard {
-                Text("נרשם בהערכה: " + when (dstate.estimate) { "LESS" -> "פחות מהתקציב"; "MORE" -> "יותר מהתקציב"; else -> "קרוב לתקציב" } + " · ${dstate.estimatePoints} נק׳")
-                TextButton(onClick = { scope.launch { repo.setEstimate(day, null) } }) { Text("בטל הערכה") }
+        Gap(12)
+        // ---- search
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(50)).background(Color.White)
+                .border(1.5.dp, Line, RoundedCornerShape(50)).clickable { nav.go(Scr.Add(day, Repo.mealForNow())) }
+                .padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.Search, null, tint = Soft); HGap()
+            Text("חיפוש ותיעוד מזון", Modifier.weight(1f), color = Soft)
+            RoundIcon(Icons.Outlined.QrCodeScanner, "ברקוד") { nav.go(Scr.Add(day, Repo.mealForNow(), "SCAN")) }
+            HGap(6)
+            RoundIcon(Icons.Outlined.PhotoCamera, "צילום צלחת") { nav.go(Scr.Chat(day, Repo.mealForNow())) }
+        }
+        if (dstate.estimate != null && logs.isEmpty()) SectionCard {
+            Text("נרשם בהערכה: " + when (dstate.estimate) { "LESS" -> "פחות מהתקציב"; "MORE" -> "יותר מהתקציב"; else -> "קרוב לתקציב" } + " · ${dstate.estimatePoints} נק׳")
+            TextButton(onClick = { scope.launch { repo.setEstimate(day, null) } }) { Text("בטל הערכה") }
+        }
+        Gap(6)
+        // ---- protein, fiber, water rings
+        val protein = logs.sumOf { it.protein }
+        val fiber = logs.sumOf { it.fiber ?: 0.0 }
+        SectionCard {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                GoalRing("חלבון", protein, Targets.protein(kg).toDouble(), "ג׳", Color(0xFF7C3AED))
+                GoalRing("סיבים", fiber, Targets.fiber(p.male).toDouble(), "ג׳", Ok)
+                GoalRing("מים", water.toDouble(), Water.GOAL.toDouble(), "כוסות", Color(0xFF0284C7))
             }
         }
-        // meals like WW: one row each (icon, name, points, +); tap the row to open or close its items
-        for (m in 0..3) {
-            val ml = logs.filter { it.meal == m }
-            val open = m in openMeals
-            Card(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        // ---- daily summary
+        Text("סיכום יומי", Modifier.padding(20.dp, 10.dp, 20.dp, 4.dp), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+        val tiles = listOf(
+            Triple(Icons.Outlined.LocalFireDepartment, "קלוריות", "${logs.sumOf { it.kcal }.roundToInt()}"),
+            Triple(Icons.Outlined.EggAlt, "חלבון", "${protein.roundToInt()} ג׳"),
+            Triple(Icons.Outlined.BakeryDining, "פחמימות", "${logs.sumOf { it.carbs ?: 0.0 }.roundToInt()} ג׳"),
+            Triple(Icons.Outlined.WaterDrop, "שומן", "${logs.sumOf { it.fat ?: 0.0 }.roundToInt()} ג׳"),
+            Triple(Icons.Outlined.Grass, "סיבים", "${fiber.roundToInt()} ג׳"),
+            Triple(Icons.Outlined.Cookie, "סוכר", "${logs.sumOf { it.sugar }.roundToInt()} ג׳")
+        )
+        for (rowT in tiles.chunked(3)) Row(Modifier.padding(horizontal = 12.dp)) { for ((ic, l, v) in rowT) Nutrient(ic, l, v, Modifier.weight(1f)) }
+        // ---- what to eat: things you ate before that fit the points left
+        if (suggestions.isNotEmpty() && day == Days.today()) SectionCard {
+            Title("מתאים ל-${w.todayLeft} הנקודות שנשארו")
+            Sub("מתוך מה שכבר אכלת")
+            Gap(6)
+            for (e in suggestions) Row(
+                Modifier.fillMaxWidth().clickable { e.foodId?.let { nav.go(Scr.Log(it, day, Repo.mealForNow())) } }.padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    Modifier.fillMaxWidth().clickable { openMeals = if (open) openMeals - m else openMeals + m }
-                        .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Ic(mealIcon(m), Navy, 24); HGap(12)
-                    Text(Repo.mealName(m), Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${ml.sumOf { it.points }} נק׳", fontWeight = FontWeight.Bold, color = Soft)
-                    HGap(6)
-                    Box(
-                        Modifier.size(34.dp).clip(CircleShape).background(Sky).clickable { nav.go(Scr.Add(day, m)) },
-                        contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Filled.Add, "הוסף ל" + Repo.mealName(m), tint = Teal) }
-                }
-                if (open) {
-                    HorizontalDivider(color = Color(0x14000000))
-                    for (e in ml) Box(Modifier.padding(horizontal = 16.dp)) {
-                        EntryRow(e, onClick = { e.foodId?.let { nav.go(Scr.Log(it, day, m, e.id)) } }, onDelete = { scope.launch { repo.deleteLog(e) } })
-                    }
-                    if (ml.isEmpty() && !yesterdayHas) Text("עוד לא תועד", Modifier.padding(16.dp, 10.dp), fontSize = 13.sp, color = Soft)
-                    if ((ml.isEmpty() && yesterdayHas) || ml.size >= 2) Row(Modifier.padding(horizontal = 8.dp)) {
-                        if (ml.isEmpty() && yesterdayHas) TextButton(onClick = { scope.launch { repo.copyMeal(day - 1, day, m) } }) { Text("כמו אתמול", color = Soft) }
-                        if (ml.size >= 2) TextButton(onClick = { saveMealFor = m }) { Text("שמור כארוחה", color = Soft) }
-                    }
-                }
+                PtsCircle(e.points, 30); HGap(10)
+                Column(Modifier.weight(1f)) { Text(e.name, color = Ink, fontWeight = FontWeight.SemiBold); Sub(e.amountLabel) }
             }
-        }
-        Gap(4)
-        Column {
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Ic(Icons.Outlined.WaterDrop, Teal, 26); HGap(10)
-                    Column(Modifier.weight(1f)) { Text("מים", fontWeight = FontWeight.Bold, fontSize = 17.sp); Sub("$water כוסות") }
-                    OutlinedIconButton(onClick = { water = maxOf(0, water - 1); Water.set(ctx, day, water) }) { Icon(Icons.Filled.Remove, "פחות") }
-                    HGap()
-                    OutlinedIconButton(onClick = { water += 1; Water.set(ctx, day, water) }) { Icon(Icons.Filled.Add, "עוד") }
-                }
-            }
-        }
-        Column {
-            Text("ערכים תזונתיים היום", Modifier.padding(20.dp, 10.dp, 20.dp, 4.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Row(Modifier.padding(horizontal = 12.dp)) {
-                Nutrient(Icons.Outlined.EggAlt, "חלבון", "${logs.sumOf { it.protein }.toInt()} ג׳", Modifier.weight(1f))
-                Nutrient(Icons.Outlined.LocalFireDepartment, "קלוריות", "${logs.sumOf { it.kcal }.toInt()}", Modifier.weight(1f))
-            }
-            Row(Modifier.padding(horizontal = 12.dp)) {
-                Nutrient(Icons.Outlined.Cookie, "סוכר", "${logs.sumOf { it.sugar }.toInt()} ג׳", Modifier.weight(1f))
-                Nutrient(Icons.Outlined.OilBarrel, "שומן רווי", "${logs.sumOf { it.satFat }.toInt()} ג׳", Modifier.weight(1f))
-            }
-            Gap(20)
         }
     }
-    val sm = saveMealFor
-    if (sm != null) SaveMealDialog(Repo.mealName(sm), { saveMealFor = null }) { name ->
-        scope.launch { repo.saveMealFrom(name, logs.filter { it.meal == sm }, false); toast(ctx, "נשמר") }
+    val sm = sheetMeal
+    if (sm != null) ModalBottomSheet(onDismissRequest = { sheetMeal = null }, containerColor = Color.White) {
+        val ml = logs.filter { it.meal == sm }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Ic(mealIcon(sm), Ink, 24); HGap(10)
+                Text(Repo.mealName(sm), Modifier.weight(1f), fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                Text("${ml.sumOf { it.points }} נק׳", fontWeight = FontWeight.Bold, color = Soft)
+            }
+            Gap(8)
+            for (e in ml) EntryRow(e, onClick = { sheetMeal = null; e.foodId?.let { nav.go(Scr.Log(it, day, sm, e.id)) } }, onDelete = { scope.launch { repo.deleteLog(e) } })
+            Gap(10)
+            Button(onClick = { sheetMeal = null; nav.go(Scr.Add(day, sm)) }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(50)) {
+                Icon(Icons.Filled.Add, null); HGap(4); Text("הוספה ל" + Repo.mealName(sm), fontWeight = FontWeight.Bold)
+            }
+            Row {
+                if (ml.isEmpty() && yesterdayHas) TextButton(onClick = { scope.launch { repo.copyMeal(day - 1, day, sm) }; sheetMeal = null }) { Text("כמו אתמול") }
+                if (ml.size >= 2) TextButton(onClick = { saveMealFor = sm; sheetMeal = null }) { Text("שמור כארוחה") }
+            }
+        }
+    }
+    val svm = saveMealFor
+    if (svm != null) SaveMealDialog(Repo.mealName(svm), { saveMealFor = null }) { name ->
+        scope.launch { repo.saveMealFrom(name, logs.filter { it.meal == svm }, false); toast(ctx, "נשמר") }
         saveMealFor = null
+    }
+    if (quick) QuickPointsDialog({ quick = false }) { pts, name, m -> scope.launch { repo.quickPoints(day, m, pts, name); toast(ctx, "נוספו $pts נקודות") }; quick = false }
+}
+
+@Composable
+private fun BigStat(v: String, label: String, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(v, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+        Text(label, color = Color(0xD9FFFFFF), fontSize = 12.sp)
+    }
+}
+
+/** A meal in the blue card: the points in a white circle, or + when nothing was logged. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MealCircle(value: String?, label: String, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(46.dp).clip(CircleShape).background(if (value != null) Color.White else Color(0x2EFFFFFF))
+                .border(1.5.dp, if (value != null) Color.White else Color(0x73FFFFFF), CircleShape)
+                .combinedClickable(onClick = onClick, onLongClick = onLong),
+            contentAlignment = Alignment.Center
+        ) {
+            if (value != null) Text(value, color = Teal, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+            else Icon(Icons.Filled.Add, label, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Gap(4)
+        Text(label, color = Color(0xF2FFFFFF), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun RoundIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, onClick: () -> Unit) {
+    Box(Modifier.size(36.dp).clip(CircleShape).background(Sky).clickable { onClick() }, contentAlignment = Alignment.Center) {
+        Icon(icon, desc, tint = Teal, modifier = Modifier.size(19.dp))
+    }
+}
+
+/** Progress ring towards a daily target (protein, fiber, water). */
+@Composable
+private fun GoalRing(label: String, v: Double, goal: Double, unit: String, color: Color) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Ring(v.roundToInt(), goal.roundToInt(), 66.dp, 7.dp, color = color, track = Color(0xFFE2E8F0)) {
+            Text(v.roundToInt().toString(), fontWeight = FontWeight.ExtraBold, color = Ink, fontSize = 15.sp)
+        }
+        Gap(4)
+        Text(label, fontWeight = FontWeight.Bold, color = Ink, fontSize = 13.sp)
+        Text("יעד ${goal.roundToInt()} $unit", fontSize = 11.sp, color = Soft)
     }
 }
 
 @Composable
 private fun Nutrient(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, v: String, modifier: Modifier) {
-    Card(modifier.padding(4.dp), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(14.dp)) {
-            Box(Modifier.size(36.dp).clip(CircleShape).background(Sky), contentAlignment = Alignment.Center) { Ic(icon, Teal, 20) }
-            Gap(6); Text(label, fontSize = 12.sp, color = Soft); Text(v, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        }
+    Column(
+        modifier.padding(4.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, Line, RoundedCornerShape(16.dp)).padding(12.dp)
+    ) {
+        Box(Modifier.size(30.dp).clip(CircleShape).background(Sky), contentAlignment = Alignment.Center) { Ic(icon, Teal, 17) }
+        Gap(6); Text(label, fontSize = 11.sp, color = Soft); Text(v, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
     }
+}
+
+/** WW Quick Add: points without a food. */
+@Composable
+fun QuickPointsDialog(onDismiss: () -> Unit, onSave: (Int, String, Int) -> Unit) {
+    var pts by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var meal by remember { mutableIntStateOf(Repo.mealForNow()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("הוספה מהירה", fontWeight = FontWeight.ExtraBold) },
+        text = {
+            Column {
+                NumField("נקודות", pts, { pts = it.filter { c -> c.isDigit() } }, Modifier.fillMaxWidth())
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("מה זה (לא חובה)") }, singleLine = true)
+                Gap()
+                Row { for (m in 0..3) Chip(Repo.mealName(m), meal == m) { meal = m } }
+            }
+        },
+        confirmButton = { TextButton(onClick = { pts.toIntOrNull()?.let { onSave(it, name, meal) } }) { Text("הוסף") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("ביטול") } }
+    )
 }
 
 // ---------------- WEIGHT TAB
@@ -379,6 +480,7 @@ private fun ActivityTab(repo: Repo, nav: Nav, w: WeekCalc) {
     var actDialog by remember { mutableStateOf(false) }
     var showSteps by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
+    var sleepDialog by remember { mutableStateOf(false) }
     var hcOk by remember { mutableStateOf(false) }
     LaunchedEffect(t, day) {
         dstate = repo.day(day); acts = repo.dao.activities(day, day); kg = repo.weightOn(repo.profile(), day)
@@ -407,13 +509,12 @@ private fun ActivityTab(repo: Repo, nav: Nav, w: WeekCalc) {
         else -> "${maxOf(0, steps - covered)} מחוץ לאימונים"
     }
     Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 12.dp)) {
+            StatTile("+${w.activityByDay[day] ?: 0}", "נקודות פעילות", Modifier.weight(1f))
+            StatTile(if (steps >= 1000) fmt1((steps / 100) / 10.0) + "K" else steps.toString(), "צעדים", Modifier.weight(1f))
+            StatTile(minutes.toString(), "דקות פעילות", Modifier.weight(1f))
+        }
         SectionCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BigDark("+${w.activityByDay[day] ?: 0}", "נקודות", Modifier.weight(1f))
-                BigDark(minutes.toString(), "דקות", Modifier.weight(1f))
-                BigDark(if (steps >= 1000) fmt1(steps / 1000.0) + "K" else steps.toString(), "צעדים", Modifier.weight(1f))
-            }
-            Gap(10)
             Row {
                 Button(onClick = { actDialog = true }, shape = RoundedCornerShape(50), modifier = Modifier.weight(1f)) { Text("+ פעילות") }
                 HGap()
@@ -441,6 +542,15 @@ private fun ActivityTab(repo: Repo, nav: Nav, w: WeekCalc) {
                 PlusBadge(repo.actPoints(a, kg))
             }
         }
+        // sleep (from the watch, or typed in)
+        val sleepMin = com.elizaidoff.kal.logic.Sleep.get(ctx, day)
+        SectionCard(Modifier.clickable { sleepDialog = true }) {
+            RowSB {
+                Row(verticalAlignment = Alignment.CenterVertically) { Ic(Icons.Outlined.Bedtime, Teal, 20); HGap(8); Title("שינה") }
+                Text(sleepMin?.let { com.elizaidoff.kal.logic.Sleep.fmt(it) + " שעות" } ?: "+ הוספה", color = Teal, fontWeight = FontWeight.ExtraBold)
+            }
+            Sub(if (sleepMin == null) "מהשעון, או להקליד בלחיצה" else if (sleepMin >= 420) "7 שעות ומעלה · נספר לציון" else "פחות מ-7 שעות")
+        }
         SectionCard {
             RowSB {
                 Title("פעילות השבוע")
@@ -462,7 +572,22 @@ private fun ActivityTab(repo: Repo, nav: Nav, w: WeekCalc) {
         Gap(20)
     }
     if (stepsDialog) StepsDialog(steps, { stepsDialog = false }, dstate.stepsManual == true) { s -> scope.launch { repo.setSteps(day, s) }; stepsDialog = false }
-    if (actDialog) ActivityDialog({ actDialog = false }) { type, intensity, min -> scope.launch { repo.addActivity(day, type, min, "", intensity) }; actDialog = false }
+    if (sleepDialog) SleepDialog(com.elizaidoff.kal.logic.Sleep.get(ctx, day), { sleepDialog = false }) { m ->
+        if (m == null) com.elizaidoff.kal.logic.Sleep.clear(ctx, day) else com.elizaidoff.kal.logic.Sleep.set(ctx, day, m)
+        sleepDialog = false; repo.changed()
+    }
+    if (actDialog) ActivityDialog(kg, { actDialog = false }) { type, intensity, min -> scope.launch { repo.addActivity(day, type, min, "", intensity) }; actDialog = false }
+}
+
+@Composable
+private fun StatTile(v: String, label: String, modifier: Modifier) {
+    Column(
+        modifier.padding(4.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).border(1.dp, Line, RoundedCornerShape(16.dp)).padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(v, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = Teal)
+        Text(label, fontSize = 11.sp, color = Soft)
+    }
 }
 
 @Composable
@@ -549,11 +674,12 @@ fun EntryRow(e: LogEntry, onClick: () -> Unit, onDelete: () -> Unit) {
         Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = { ask = true }).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        PtsCircle(if (e.zero) 0 else e.points, 32)
+        HGap(10)
         Column(Modifier.weight(1f)) {
-            Text(e.name + if (e.approx) " ·~" else "", fontSize = 15.sp)
-            Sub(e.amountLabel + if (e.choicesLabel.isNotBlank()) " · " + e.choicesLabel else "")
+            Text(e.name + if (e.approx) " ·~" else "", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+            Sub(e.amountLabel + if (e.choicesLabel.isNotBlank() && e.choicesLabel != "QUICK") " · " + e.choicesLabel else "")
         }
-        PointsBadge(e.points, e.zero)
     }
     if (ask) AlertDialog(
         onDismissRequest = { ask = false },
@@ -561,6 +687,24 @@ fun EntryRow(e: LogEntry, onClick: () -> Unit, onDelete: () -> Unit) {
         text = { Text("למחוק את הפריט?") },
         confirmButton = { TextButton(onClick = { ask = false; onDelete() }) { Text("מחק") } },
         dismissButton = { TextButton(onClick = { ask = false }) { Text("ביטול") } }
+    )
+}
+
+@Composable
+fun SleepDialog(cur: Int?, onDismiss: () -> Unit, onSave: (Int?) -> Unit) {
+    var h by remember { mutableStateOf(cur?.let { (it / 60).toString() } ?: "") }
+    var m by remember { mutableStateOf(cur?.let { (it % 60).toString() } ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("כמה ישנת?", fontWeight = FontWeight.ExtraBold) },
+        text = {
+            Row {
+                NumField("שעות", h, { h = it.filter { c -> c.isDigit() } }, Modifier.weight(1f)); HGap()
+                NumField("דקות", m, { m = it.filter { c -> c.isDigit() } }, Modifier.weight(1f))
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave((h.toIntOrNull() ?: 0) * 60 + (m.toIntOrNull() ?: 0)) }) { Text("שמור") } },
+        dismissButton = { Row { if (cur != null) TextButton(onClick = { onSave(null) }) { Text("מחק") }; TextButton(onClick = onDismiss) { Text("ביטול") } } }
     )
 }
 
@@ -586,31 +730,58 @@ fun StepsDialog(current: Int, onDismiss: () -> Unit, manual: Boolean = false, on
     )
 }
 
-/** Pick an activity, how hard, and how long. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** WW "Track activity" sheet: kind, intensity, duration, the points, one big button. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun ActivityDialog(onDismiss: () -> Unit, onSave: (String, Int, Int) -> Unit) {
+fun ActivityDialog(kg: Double, onDismiss: () -> Unit, onSave: (String, Int, Int) -> Unit) {
     var type by remember { mutableStateOf("WALK") }
     var intensity by remember { mutableStateOf(1) }
     var min by remember { mutableStateOf("30") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("הוספת פעילות") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                androidx.compose.foundation.layout.FlowRow {
-                    for (tp in Points.TYPES) Chip(tp.name, type == tp.code) { type = tp.code }
+    val pts = Points.activityPoints(type, intensity, min.toIntOrNull() ?: 0, kg)
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Color.White) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp)) {
+            Text("תיעוד פעילות", Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+            Gap(12)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(Points.type(type).name, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Teal)
+                    Sub("עצימות " + Points.INTENSITY[intensity])
                 }
-                Gap()
-                Sub("עצימות")
-                Row { Points.INTENSITY.forEachIndexed { i, n -> Chip(n, intensity == i) { intensity = i } } }
-                Gap()
-                NumField("דקות", min, { min = it.filter { c -> c.isDigit() } })
+                Box(Modifier.size(40.dp).clip(CircleShape).border(2.dp, Ink, CircleShape), contentAlignment = Alignment.Center) {
+                    Text(pts.toString(), fontWeight = FontWeight.ExtraBold, color = Ink)
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = { onSave(type, intensity, min.toIntOrNull() ?: 0) }) { Text("הוסף") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("ביטול") } }
-    )
+            Gap(10)
+            androidx.compose.foundation.layout.FlowRow {
+                for (tp in Points.TYPES) Chip(tp.name, type == tp.code) { type = tp.code }
+            }
+            Gap(8)
+            Row {
+                Points.INTENSITY.forEachIndexed { i, n ->
+                    Box(
+                        Modifier.weight(1f).padding(3.dp).clip(RoundedCornerShape(12.dp)).background(if (intensity == i) Sky else Color.White)
+                            .border(1.5.dp, if (intensity == i) Teal else Line, RoundedCornerShape(12.dp)).clickable { intensity = i }.padding(vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text(n, fontWeight = FontWeight.Bold, color = if (intensity == i) Teal else Ink) }
+                }
+            }
+            Gap(8)
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, Line, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("משך", Modifier.weight(1f), fontWeight = FontWeight.Bold, color = Ink)
+                OutlinedTextField(min, { min = it.filter { c -> c.isDigit() } }, Modifier.width(110.dp), singleLine = true,
+                    suffix = { Text("דקות", fontSize = 12.sp) },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+            }
+            Gap(18)
+            Button(
+                onClick = { onSave(type, intensity, min.toIntOrNull() ?: 0) }, Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(50), contentPadding = PaddingValues(vertical = 14.dp)
+            ) { Text("תעד פעילות", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp) }
+        }
+    }
 }
 
 @Composable
