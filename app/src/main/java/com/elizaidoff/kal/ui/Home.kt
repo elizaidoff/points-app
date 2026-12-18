@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -73,7 +74,10 @@ fun HomeScreen(repo: Repo, nav: Nav) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             // ---------- compact navy header (scrolls away with the content)
             Column(
-                Modifier.fillMaxWidth().background(Navy).padding(bottom = 10.dp)
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Navy, HeaderDeep)))
+                    .padding(bottom = 16.dp)
                     .onSizeChanged { headerPx = it.height }
             ) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -102,6 +106,11 @@ fun HomeScreen(repo: Repo, nav: Nav) {
                         }
                         BigStat(w.todayUsed.toString(), "נוצלו", Modifier.weight(1f))
                     }
+                    Gap(8)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Ic(Icons.Outlined.LocalFireDepartment, Color.White, 16); HGap(4)
+                        Text(if (streak > 0) "רצף של $streak ימים" else "תעד ארוחה כדי להתחיל רצף", color = Color(0xE6FFFFFF), fontSize = 13.sp)
+                    }
                 }
             }
             when (nav.tab) {
@@ -113,7 +122,7 @@ fun HomeScreen(repo: Repo, nav: Nav) {
         // thin bar that stays on top once the header has scrolled away
         if (nav.tab == 0 && scroll.value > headerPx - 40) {
             Row(
-                Modifier.fillMaxWidth().background(Navy).padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().background(HeaderDeep).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(dateTitle(nav.day), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -244,8 +253,9 @@ private fun FoodTab(repo: Repo, nav: Nav, w: WeekCalc) {
             val ml = logs.filter { it.meal == m }
             val open = m in openMeals
             Card(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp), shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Row(
                     Modifier.fillMaxWidth().clickable { openMeals = if (open) openMeals - m else openMeals + m }
@@ -491,12 +501,17 @@ fun WeightChart(all: List<Weight>, p: Profile) {
 // =============================== BOTTOM BAR ===============================
 @Composable
 fun BottomBar(nav: Nav) {
-    Surface(shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surface) {
-        Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+    Surface(shadowElevation = 12.dp, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)) {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().height(68.dp), verticalAlignment = Alignment.CenterVertically) {
             BarItem(Icons.Filled.CalendarToday, "היום", nav.top is Scr.Home, Modifier.weight(1f)) { nav.root(Scr.Home) }
             BarItem(Icons.Filled.ShowChart, "התקדמות", nav.top is Scr.Progress, Modifier.weight(1f)) { nav.root(Scr.Progress) }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(52.dp).clip(CircleShape).background(Teal).clickable { nav.go(Scr.Add(nav.day, Repo.mealForNow())) }, contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(56.dp).shadow(6.dp, CircleShape).clip(CircleShape)
+                        .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Teal, HeaderDeep)))
+                        .clickable { nav.go(Scr.Add(nav.day, Repo.mealForNow())) },
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(Icons.Filled.Add, "תיעוד", tint = Color.White, modifier = Modifier.size(30.dp))
                 }
             }
@@ -509,8 +524,10 @@ fun BottomBar(nav: Nav) {
 @Composable
 private fun BarItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, sel: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Column(modifier.clickable { onClick() }.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, label, tint = if (sel) Navy else Soft)
-        Text(label, fontSize = 11.sp, color = if (sel) Navy else Soft, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
+        Box(Modifier.clip(RoundedCornerShape(50)).background(if (sel) Sky else Color.Transparent).padding(horizontal = 16.dp, vertical = 3.dp)) {
+            Icon(icon, label, tint = if (sel) Teal else Soft)
+        }
+        Text(label, fontSize = 11.sp, color = if (sel) Teal else Soft, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
     }
 }
 

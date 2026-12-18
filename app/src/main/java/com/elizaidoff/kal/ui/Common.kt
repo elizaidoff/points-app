@@ -56,6 +56,7 @@ import java.io.File
 val Teal = Color(0xFF2563EB)        // accent blue: buttons, ring, links
 val TealLight = Color(0xFF93C5FD)
 val Navy = Color(0xFF4F8BF7)        // header card: light blue
+val HeaderDeep = Color(0xFF3A6FE8)  // lower end of the header gradient (still a light, clear blue)
 val Sky = Color(0xFFE6F0FF)         // soft tiles
 val Warm = Color(0xFFF59E0B)
 val Soft = Color(0xFF6B7280)

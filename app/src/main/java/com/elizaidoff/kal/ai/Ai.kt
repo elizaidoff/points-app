@@ -71,7 +71,12 @@ data class EstimateResult(
     val question: String?,
     val sizes: List<Pair<String, Double>>,
     val icon: String,
-    val activities: List<AiActivity> = emptyList()
+    val activities: List<AiActivity> = emptyList(),
+    /** a whole recipe that is divided into servings */
+    val isRecipe: Boolean = false,
+    val servings: Int? = null,
+    /** coach answer to a question / request for advice */
+    val reply: String? = null
 )
 
 object Ai {
@@ -97,11 +102,14 @@ addedSugar = סוכר מוסף ל-100 גרם. אם לא רשום בתווית, �
         return LabelResult(parseNutr(j.getJSONObject("per100"), j.optString("name", hint ?: "")), parseSizes(j), j.optString("icon", "🍽️"))
     }
 
-    suspend fun estimate(s: AiSettings, text: String, image: File?, history: List<Pair<String, String>>): EstimateResult {
-        val hist = if (history.isEmpty()) "" else "היסטוריית השיחה:\n" + history.joinToString("\n") { (r, t) -> "$r: $t" } + "\n\n"
+    suspend fun estimate(s: AiSettings, text: String, image: File?, history: List<Pair<String, String>>, context: String = ""): EstimateResult {
+        val hist = (if (context.isBlank()) "" else "מצב המשתמש באפליקציה (WW Points):\n$context\n\n") +
+            if (history.isEmpty()) "" else "היסטוריית השיחה:\n" + history.joinToString("\n") { (r, t) -> "$r: $t" } + "\n\n"
         val acts = com.elizaidoff.kal.logic.Points.TYPES.joinToString(", ") { it.code + "=" + it.name }
         val prompt = """${hist}המשתמש כותב: "$text"
 אם הוא מתאר פעילות גופנית (הליכה, ריצה, חדר כושר וכו'), רשום אותה ב-activities: type אחד מ: $acts; intensity 0=קלה 1=בינונית 2=גבוהה (לפי התיאור, ברירת מחדל 1; "מהר"/"מאומץ" = 2); minutes מספר; label תיאור קצר בעברית. אם אין פעילות, activities ריק. אם יש רק פעילות ואין אוכל, items ריק.
+אתה גם המאמן שלו, בסגנון מאמני WW: אם הוא שואל שאלה או מבקש עצה (מה לאכול עם הנקודות שנשארו, למה לא ירד, איך להתמודד עם אירוע, מוטיבציה), ענה ב-reply: תשובה קצרה, חמה, מעשית ובגובה העיניים, לפי מצב המשתמש. נקודות לפי WW Points; מזונות 0 לפי רשימת WW של 2025. אם אין שאלה, reply = null.
+אם זה מתכון (רשימת מצרכים או הוראות הכנה למאכל שלם שמתחלק למנות, טקסט או תמונה של מתכון, או תוכן של דף מתכון), קבע "recipe": {"servings": מספר המנות כפי שכתוב במתכון, או null אם לא כתוב}, ו-items הם כל המצרכים בכמות של המתכון כולו (כל מצרך בנפרד, כולל שמן וסוכר). אחרת recipe = null.
 אם הוא מתאר מה הוא אכל:
 פרק את מה שתואר לרכיבים נפרדים (למשל "טוסט עם ירקות" = לחם טוסט, גבינה צהובה, עגבנייה, מלפפון). מאכל שהוא יחידה אחת מוכנה (צ'ולנט, קוגל, פיצה, חטיף) הוא רכיב אחד.
 לכל רכיב תן ערכים תזונתיים לפי הכמות שתוארה. אם הכמות לא צוינה, הנח מנה טיפוסית ורשום אותה.
@@ -132,6 +140,8 @@ NONE = כל השאר: כל מה שמטוגן, ברוטב, עם שמן, מעוב�
             "kcal": מספר, "protein": מספר, "carbs": מספר, "sugar": מספר, "fat": מספר, "satFat": מספר,
             "fiber": מספר, "addedSugar": מספר, "alcohol": מספר, "zeroCat": "..."}],
  "activities": [{"type": "WALK", "intensity": 1, "minutes": 40, "label": "הליכה"}],
+ "recipe": null או {"servings": מספר או null},
+ "reply": null או "תשובת המאמן",
  "confidence": "גבוה" או "בינוני" או "נמוך",
  "note": "משפט קצר על ההנחות",
  "question": null או שאלה אחת קצרה רק אם בלי תשובה אי אפשר להעריך}"""
@@ -155,7 +165,10 @@ NONE = כל השאר: כל מה שמטוגן, ברוטב, עם שמן, מעוב�
             val m = o.optInt("minutes", 0)
             if (m <= 0) null else AiActivity(o.optString("type", "OTHER"), o.optInt("intensity", 1).coerceIn(0, 2), m, o.optString("label", ""))
         }
+        val rec = j.optJSONObject("recipe")
+        val reply = if (j.isNull("reply")) null else j.optString("reply").takeIf { it.isNotBlank() && it != "null" }
         return EstimateResult(
+            isRecipe = rec != null, servings = rec?.optInt("servings", 0)?.takeIf { it > 0 }, reply = reply,
             activities = activities,
             items = items, name = j.optString("name", text), amount = "", grams = items.sumOf { it.grams },
             total = tot, confidence = j.optString("confidence", ""), note = j.optString("note", ""), question = q,
@@ -322,6 +335,26 @@ object OpenFoodFacts {
             val name = p.optString("product_name_he").ifBlank { p.optString("product_name") }.ifBlank { "מוצר $code" }
             name to AiNutr(name, kcal, v("proteins_100g") ?: 0.0, v("carbohydrates_100g") ?: 0.0, v("sugars_100g"), v("fat_100g") ?: 0.0, v("saturated-fat_100g"),
                 v("fiber_100g"), v("added-sugars_100g"), v("alcohol_100g")?.let { it * 0.789 })
+        } catch (e: Exception) { null }
+    }
+}
+
+
+/** Text of a web page (for recipe links): scripts and tags removed, trimmed. */
+object WebText {
+    suspend fun fetch(url: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 10000; c.readTimeout = 15000; c.instanceFollowRedirects = true
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Kal")
+            if (c.responseCode !in 200..299) return@withContext null
+            val html = c.inputStream.bufferedReader().use { it.readText() }.take(800_000)
+            // recipe sites usually carry the ingredients in JSON-LD; keep it if present
+            val ld = Regex("<script[^>]*application/ld\\+json[^>]*>(.*?)</script>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                .findAll(html).map { it.groupValues[1] }.filter { it.contains("recipeIngredient", true) }.joinToString("\n")
+            val body = html.replace(Regex("<(script|style|noscript)[^>]*>.*?</\\1>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), " ")
+                .replace(Regex("<[^>]+>"), " ").replace(Regex("&nbsp;|&#160;"), " ").replace(Regex("\\s+"), " ").trim()
+            (if (ld.isNotBlank()) ld.take(6000) + "\n" else "") + body.take(8000)
         } catch (e: Exception) { null }
     }
 }

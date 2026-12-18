@@ -259,7 +259,7 @@ fun AddScreen(repo: Repo, nav: Nav, day: Long, meal: Int, action: String? = null
                     items(found, key = { "s" + it.id }) { f -> FoodRowAuto(repo, f, day, { nav.go(Scr.Log(f.id, day, meal)) }, { quickLog(f) }) }
                     item {
                         Row(Modifier.padding(12.dp)) {
-                            TextButton(onClick = { nav.go(Scr.Chat(day, meal)) }) { Text("לשאול בצ'אט") }
+                            TextButton(onClick = { nav.go(Scr.Chat(day, meal, text = q)) }) { Text("לחשב בצ'אט") }
                             TextButton(onClick = { nav.go(Scr.Edit(null, day, meal, Prefill(name = q))) }) { Text("הוספה ידנית") }
                         }
                     }
@@ -386,7 +386,7 @@ fun LogScreen(repo: Repo, nav: Nav, foodId: Long, day: Long, meal: Int, entryId:
                                 Column(Modifier.weight(1f)) {
                     Text(f.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     Text(if (zero) "0" else p.toString(), fontSize = 48.sp, fontWeight = FontWeight.Black, color = Teal)
-                    Sub(if (zero) "ZeroPoint בצבע ${Points.colorName(color)}" else "נקודות · ${n.kcal.roundToInt()} קלוריות · ${n.protein.roundToInt()} ג' חלבון · ${fmt1(n.fiber)} ג' סיבים")
+                    Sub(if (zero) "ZeroPoint" else "נקודות · ${n.kcal.roundToInt()} קלוריות · ${n.protein.roundToInt()} ג' חלבון · ${fmt1(n.fiber)} ג' סיבים")
                     
                 }
             }
@@ -584,7 +584,7 @@ fun EditFoodScreen(repo: Repo, nav: Nav, s: Scr.Edit) {
 private data class Msg(val fromUser: Boolean, val text: String, val result: EstimateResult? = null)
 
 @Composable
-fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean) {
+fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean, initial: String = "") {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val ai = remember { AiSettings(ctx) }
@@ -599,9 +599,10 @@ fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean) {
     LaunchedEffect(Unit) {
         if (msgs.isEmpty()) msgs.add(Msg(false,
             if (shabbat) "ספר לי מה היה בשבת, בערך. למשל: \"ליל שבת חלה, דגים, עוף ותפוחי אדמה. בבוקר צ'ולנט וקוגל. סעודה שלישית חלה וסלטים, וכמה חטיפים\"."
-            else "מה אכלת? למשל: \"חצי ליטר צ'ולנט קנוי ממוטיס וחצי חלה\". אפשר גם לצרף תמונה."))
+            else "מה אכלת, מה עשית, או במה אפשר לעזור? אפשר לכתוב ארוחה (\"חצי ליטר צ'ולנט וחצי חלה\"), פעילות (\"הלכתי 40 דקות מהר\"), להדביק מתכון או קישור למתכון, לצלם צלחת או מתכון, או סתם לשאול."))
     }
     LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) listState.animateScrollToItem(msgs.size - 1) }
+    var sentInitial by remember { mutableStateOf(false) }
 
     fun send() {
         val text = input.trim()
@@ -614,14 +615,26 @@ fun ChatScreen(repo: Repo, nav: Nav, day: Long, meal: Int, shabbat: Boolean) {
         scope.launch {
             busy = true
             try {
-                val r = Ai.estimate(ai, (if (shabbat) "זו שבת שלמה (כל הסעודות יחד). " else "") + text, img, history)
+                // a link: read the page (recipe sites) and send its text
+                val url = Regex("https?://\\S+").find(text)?.value
+                val page = url?.let { com.elizaidoff.kal.ai.WebText.fetch(it) }
+                if (url != null && page == null) msgs.add(Msg(false, "לא הצלחתי לפתוח את הקישור. אפשר להדביק את המתכון עצמו."))
+                val body = if (page != null) text.replace(url!!, "").trim() + "\nתוכן דף המתכון מהקישור:\n" + page else text
+                val r = Ai.estimate(ai, (if (shabbat) "זו שבת שלמה (כל הסעודות יחד). " else "") + body, img, history, coachContext(repo, day))
                 if (r.question != null) msgs.add(Msg(false, r.question))
-                else msgs.add(Msg(false, r.note, r))
+                else {
+                    r.reply?.let { msgs.add(Msg(false, it)) }
+                    if (r.items.isNotEmpty() || r.activities.isNotEmpty()) msgs.add(Msg(false, if (r.isRecipe) "חישבתי את המתכון:" else r.note, r))
+                    else if (r.reply == null) msgs.add(Msg(false, r.note.ifBlank { "לא הבנתי. אפשר לנסח אחרת?" }))
+                }
             } catch (e: AiException) {
                 msgs.add(Msg(false, e.message ?: "שגיאה"))
             } finally { busy = false }
         }
     }
+
+    // came from a search with no result: send what was typed right away
+    LaunchedEffect(initial) { if (initial.isNotBlank() && !sentInitial) { sentInitial = true; input = initial; send() } }
 
     Column(Modifier.fillMaxSize().imePadding().background(MaterialTheme.colorScheme.background)) {
         // WW-style coach chat header
@@ -681,6 +694,7 @@ private fun EstimateCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, mea
     // grams per component, editable before logging
     val gramsEdit = remember(r) { mutableStateListOf(*r.items.map { (if (it.grams > 0) it.grams else 100.0).roundToInt().toString() }.toTypedArray()) }
     val c = color ?: return
+    if (r.isRecipe && r.items.isNotEmpty()) { RecipeCard(repo, nav, r, day, meal, c); return }
     fun baseG(i: com.elizaidoff.kal.ai.AiItem) = if (i.grams > 0) i.grams else 100.0
     /** nutrients of the AI portion */
     fun nutrOf(i: com.elizaidoff.kal.ai.AiItem) = Nutr(
@@ -787,5 +801,96 @@ private fun ActivityCard(repo: Repo, acts: List<com.elizaidoff.kal.ai.AiActivity
             }
         }, shape = RoundedCornerShape(50)) { Text("הוסף פעילות") }
         else Sub("נוסף ✓")
+    }
+}
+
+
+/** What the coach knows about today: points left, weeklies, what was eaten, weight. */
+private suspend fun coachContext(repo: Repo, day: Long): String {
+    val p = repo.profile()
+    val w = repo.week(day)
+    val logs = repo.dao.logs(day)
+    val kg = repo.weightOn(p, day)
+    val first = repo.dao.weights().firstOrNull()?.kg ?: p.startWeightKg
+    val ws = repo.dao.weights().takeLast(4).joinToString(", ") { Days.label(it.day) + " " + fmt1(it.kg) }
+    return buildString {
+        append("יום: ").append(Days.label(day)).append(". תקציב יומי ").append(w.daily).append(", נוצלו ").append(w.todayUsed)
+        append(", נשארו היום ").append(w.todayLeft).append(", שבועיות שנשארו ").append(w.bankLeft).append(".\n")
+        append("פעילות היום: +").append(w.activityByDay[day] ?: 0).append(" נקודות.\n")
+        if (logs.isNotEmpty()) append("אכל היום: ").append(logs.joinToString("; ") { Repo.mealName(it.meal) + ": " + it.name + " (" + it.points + ")" }).append(".\n")
+        append("משקל ").append(fmt1(kg)).append(" ק\"ג, התחלה ").append(fmt1(first)).append(", יעד ").append(fmt1(p.goalWeightKg)).append(".")
+        if (ws.isNotBlank()) append(" שקילות אחרונות: ").append(ws).append(".")
+    }
+}
+
+/**
+ * A whole recipe, counted like the WW recipe builder: all ingredients together (ZeroPoint ones stay 0),
+ * divided into servings, rounded once per serving. Saved as a food so it can be picked again.
+ */
+@Composable
+private fun RecipeCard(repo: Repo, nav: Nav, r: EstimateResult, day: Long, meal: Int, color: String) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var servings by remember(r) { mutableStateOf((r.servings ?: 4).toString()) }
+    var name by remember(r) { mutableStateOf(r.name) }
+    var done by remember(r) { mutableStateOf(false) }
+    fun nutr(i: com.elizaidoff.kal.ai.AiItem) = Nutr(
+        i.nutr.kcal, i.nutr.protein, i.nutr.carbs, i.nutr.sugar ?: (i.nutr.carbs * 0.3), i.nutr.fat, i.nutr.satFat ?: (i.nutr.fat * 0.4),
+        i.nutr.fiber ?: 0.0, i.nutr.addedSugar ?: (i.nutr.sugar ?: (i.nutr.carbs * 0.3)), i.nutr.alcohol ?: 0.0
+    )
+    val counted = r.items.filter { !it.zeroColors.contains(color) }
+    val total = counted.fold(Nutr()) { a, i -> a + nutr(i) }
+    val grams = r.items.sumOf { if (it.grams > 0) it.grams else 0.0 }.let { if (it > 0) it else 100.0 }
+    val n = (servings.toIntOrNull() ?: 0).coerceAtLeast(1)
+    val perServing = Points.round(Points.raw(total.times(1.0 / n)))
+    Gap(8)
+    Column(Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp)) {
+        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("שם המתכון") }, singleLine = true)
+        Gap(6)
+        for (i in r.items) Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+            Text(i.name, Modifier.weight(1f), fontSize = 14.sp)
+            Sub(i.amount + if (i.zeroColors.contains(color)) " · 0" else "")
+        }
+        Gap(6)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            NumField("מנות", servings, { servings = it.filter { ch -> ch.isDigit() } }, Modifier.width(110.dp))
+            HGap(12)
+            Column {
+                Text("$perServing נקודות למנה", fontSize = 22.sp, fontWeight = FontWeight.Black, color = Teal)
+                Sub("כל המתכון: ${Points.round(Points.raw(total))} נק׳ · ${(total.kcal / n).roundToInt()} קלוריות למנה")
+            }
+        }
+        if (!done) Row {
+            Button(onClick = {
+                scope.launch {
+                    val k = 100.0 / grams
+                    val serving = grams / n
+                    val id = repo.saveFood(
+                        Food(name = name.trim().ifBlank { r.name }, kcal = total.kcal * k, protein = total.protein * k, carbs = total.carbs * k,
+                            sugar = total.sugar * k, fat = total.fat * k, satFat = total.satFat * k, fiber = total.fiber * k,
+                            addedSugar = total.added * k, alcohol = total.alcohol * k, source = "RECIPE", approx = true, icon = r.icon),
+                        listOf("מנה" to serving)
+                    )
+                    val f = repo.dao.food(id)!!
+                    repo.logFood(day, meal, f, repo.dao.servings(id).firstOrNull(), 1.0, serving, emptyList())
+                    done = true
+                    toast(ctx, "המתכון נשמר ומנה אחת נרשמה")
+                }
+            }, shape = RoundedCornerShape(50)) { Text("שמור ותעד מנה") }
+            HGap()
+            TextButton(onClick = {
+                scope.launch {
+                    val k = 100.0 / grams
+                    repo.saveFood(
+                        Food(name = name.trim().ifBlank { r.name }, kcal = total.kcal * k, protein = total.protein * k, carbs = total.carbs * k,
+                            sugar = total.sugar * k, fat = total.fat * k, satFat = total.satFat * k, fiber = total.fiber * k,
+                            addedSugar = total.added * k, alcohol = total.alcohol * k, source = "RECIPE", approx = true, icon = r.icon),
+                        listOf("מנה" to grams / n)
+                    )
+                    done = true
+                    toast(ctx, "המתכון נשמר במאכלים שלי")
+                }
+            }) { Text("רק לשמור") }
+        } else Sub("נשמר ✓ · אפשר למצוא אותו בחיפוש")
     }
 }

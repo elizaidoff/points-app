@@ -253,11 +253,11 @@ fun Onboarding(repo: Repo) {
         }
         Gap(24)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (step > 0) TextButton(onClick = { step-- }) { Text("חזרה") }
+            if (step > 0) TextButton(onClick = { step = if (step == 2) 0 else step - 1 }) { Text("חזרה") }
             HGap()
             val ok0 = num(weight) != null && num(height) != null && birth.toIntOrNull() != null && num(goal) != null
             Button(enabled = step != 0 || ok0, onClick = {
-                if (step < 3) { step++; return@Button }
+                if (step < 3) { step = if (step == 0) 2 else step + 1; return@Button }
                 scope.launch {
                     if (key.isNotBlank()) ai.geminiKey = key
                     val today = Days.today()
@@ -360,24 +360,7 @@ fun SettingsScreen(repo: Repo, nav: Nav) {
                 Title("התוכנית")
                 Sub("עכשיו: $daily")
                 Gap()
-                androidx.compose.foundation.layout.FlowRow { for (c in listOf("W", "G", "B", "P", "T")) Chip(Points.colorName(c), pr.color == c) { if (c != pr.color) scope.launch { repo.setColor(c); toast(ctx, Points.colorName(c)) } } }
-                Sub(colorHelp[pr.color] ?: "")
-                if (pr.color == "T") {
-                    Gap()
-                    Text("קצב ירידה", fontWeight = FontWeight.SemiBold)
-                    val mode = paceMode
-                    FlowRow {
-                        Chip("חכם", mode == "SMART") { com.elizaidoff.kal.logic.Plan.set(ctx, "SMART"); paceMode = "SMART"; bumpPlan() }
-                        Chip("בשלבים", mode == "STAGED") { com.elizaidoff.kal.logic.Plan.set(ctx, "STAGED"); paceMode = "STAGED"; bumpPlan() }
-                        Chip("קבוע", mode == "FIXED") { com.elizaidoff.kal.logic.Plan.set(ctx, "FIXED"); paceMode = "FIXED"; bumpPlan() }
-                        Chip("שמירה", mode == "MAINTAIN") { com.elizaidoff.kal.logic.Plan.set(ctx, "MAINTAIN"); paceMode = "MAINTAIN"; bumpPlan() }
-                    }
-                    if (mode == "FIXED") FlowRow {
-                        for (k in listOf(0.25, 0.5, 0.75, 1.0)) Chip(fmt1(k) + " ק\"ג", kotlin.math.abs(fixedKg - k) < 0.01) {
-                            com.elizaidoff.kal.logic.Plan.set(ctx, "FIXED", k); fixedKg = k; bumpPlan()
-                        }
-                    }
-                }
+                Sub("כמו WW היום: התקציב לפי חילוף החומרים שלך ומתעדכן לבד עם כל שקילה, 28 נקודות שבועיות, ורשימת 0 של 2025. כשתגיע ליעד יתווספו 6 נקודות ביום לשמירה.")
                 Gap()
                 DayPicker("יום שקילה", pr.weighDay) { d -> save { it.copy(weighDay = d) } }
                 Gap()
